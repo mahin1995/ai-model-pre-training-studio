@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import type { Project } from "../types/project";
 import { artifactId, shortArtifactId } from "../utils/artifactId";
+import { ArtifactList } from "./ArtifactList";
+import { listSources } from "../services/tokenizers";
 import {
   defaultProcessing,
   isActiveJob,
@@ -89,6 +91,7 @@ export function Datasets({
 }
 function DatasetWorkspace({ projectId, onDirtyChange }: { projectId: string; onDirtyChange: (dirty: boolean) => void }) {
   const [datasets, setDatasets] = useState<Dataset[]>([]);
+  const [versionPeers, setVersionPeers] = useState<string[] | null>(null);
   const [selected, setSelected] = useState<DatasetDetail | null>(null);
   const [importing, setImporting] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -119,6 +122,15 @@ function DatasetWorkspace({ projectId, onDirtyChange }: { projectId: string; onD
   const selectedVersion =
     selected?.versions.find((v) => v.id === versionSelection) ??
     selected?.versions[0];
+  const versionReference = (id: string) => versionPeers?.includes(id) ? shortArtifactId("DSV", id, versionPeers) : artifactId("DSV", id);
+  useEffect(() => {
+    const controller = new AbortController();
+    setVersionPeers(null);
+    void listSources(projectId, controller.signal).then((versions) => {
+      if (!controller.signal.aborted) setVersionPeers(versions.map((version) => version.versionId));
+    }).catch(() => { if (!controller.signal.aborted) setVersionPeers(null); });
+    return () => controller.abort();
+  }, [projectId, selected?.versionCount, datasets.length]);
   async function refresh(signal?: AbortSignal) {
     setLoading(true);
     setError("");
@@ -687,6 +699,9 @@ function DatasetWorkspace({ projectId, onDirtyChange }: { projectId: string; onD
               )}
             </section>
           )}
+          {!!selected.versions.length && <ArtifactList items={selected.versions} label="Dataset versions" className="tokenizer-run-list" searchText={(v) => `${selected.metadata.name} Dataset v${v.version} ${v.id} ${versionReference(v.id)}`}>
+            {(v) => <button type="button" key={v.id} className={`card tokenizer-run-choice ${selectedVersion?.id === v.id ? "selected" : ""}`} aria-pressed={selectedVersion?.id === v.id} disabled={busy || correctionDirty} onClick={() => { setVersionSelection(v.id); setTab("Splits"); }}><strong>{versionReference(v.id)} · {selected.metadata.name} · Dataset v{v.version}</strong><small>{new Date(v.createdAt).toLocaleString()} · View version</small></button>}
+          </ArtifactList>}
           <div
             className="dataset-tabs"
             role="tablist"
@@ -736,7 +751,7 @@ function DatasetWorkspace({ projectId, onDirtyChange }: { projectId: string; onD
             aria-labelledby={`dataset-tab-${tab}`}
             className="card dataset-panel"
           >
-            {tab === "Review" && <DatasetReview projectId={projectId} dataset={selected} active={active}
+            {tab === "Review" && <DatasetReview projectId={projectId} dataset={selected} active={active} versionReference={versionReference}
               onDirtyChange={updateReviewDirty}
               onQueued={(next) => { setSelected((current) => current ? { ...current, latestJob: next, status: next.status } : current); }} />}
             {tab === "Overview" && (
@@ -825,7 +840,7 @@ function DatasetWorkspace({ projectId, onDirtyChange }: { projectId: string; onD
                         <option value="">Raw import</option>
                         {selected.versions.map((v) => (
                           <option key={v.id} value={v.id}>
-                            Dataset v{v.version} · {shortArtifactId("DSV", v.id, selected.versions.map((version) => version.id))}
+                            Dataset v{v.version} · {versionReference(v.id)}
                           </option>
                         ))}
                       </select>
@@ -1126,7 +1141,7 @@ function DatasetWorkspace({ projectId, onDirtyChange }: { projectId: string; onD
                         >
                           {selected.versions.map((v) => (
                             <option key={v.id} value={v.id}>
-                              Dataset v{v.version} · {shortArtifactId("DSV", v.id, selected.versions.map((version) => version.id))}
+                              Dataset v{v.version} · {versionReference(v.id)}
                             </option>
                           ))}
                         </select>
@@ -1268,8 +1283,8 @@ function DatasetWorkspace({ projectId, onDirtyChange }: { projectId: string; onD
               Loading datasets…
             </section>
           ) : datasets.length ? (
-            <div className="dataset-library">
-              {datasets.map((dataset) => (
+            <ArtifactList items={datasets} label="Datasets" className="dataset-library" searchText={(dataset) => `${dataset.metadata.name} ${dataset.metadata.source} ${dataset.status} ${dataset.id} ${shortArtifactId("DS", dataset.id, datasets.map((item) => item.id))}`}>
+              {(dataset) => (
                 <button
                   className="card dataset-library-card"
                   key={dataset.id}
@@ -1285,6 +1300,7 @@ function DatasetWorkspace({ projectId, onDirtyChange }: { projectId: string; onD
                     </span>
                   </div>
                   <h3>{dataset.metadata.name}</h3>
+                  <p>{shortArtifactId("DS", dataset.id, datasets.map((item) => item.id))}</p>
                   <p>{dataset.metadata.source}</p>
                   <div className="dataset-card-counts">
                     <span>
@@ -1297,11 +1313,12 @@ function DatasetWorkspace({ projectId, onDirtyChange }: { projectId: string; onD
                     <span>
                       Updated {new Date(dataset.updatedAt).toLocaleDateString()}
                     </span>
+                    <span>View dataset</span>
                     <ArrowRight size={16} />
                   </footer>
                 </button>
-              ))}
-            </div>
+              )}
+            </ArtifactList>
           ) : (
             <section className="empty-card">
               <Upload size={38} />

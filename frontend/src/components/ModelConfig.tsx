@@ -7,6 +7,7 @@ import { listRuns, listSources } from "../services/tokenizers";
 import { deleteModelConfig, listModelConfigs, modelConfigExport, saveModelConfig } from "../services/training";
 import { artifactId, shortArtifactId } from "../utils/artifactId";
 import { ArtifactIdHelp } from "./ArtifactIdHelp";
+import { ArtifactList } from "./ArtifactList";
 
 type Draft = { trainingKind: TrainingKind; name: string; sequenceRunId: string; settings: SmokeSettings & { epochs: number } };
 const emptyDraft = (): Draft => ({ trainingKind: "smoke", name: "Tiny GPT-2 smoke test", sequenceRunId: "", settings: { ...defaultSmokeSettings, epochs: 3 } });
@@ -95,6 +96,8 @@ function ConfigWorkspace({ projectId, onTokenizer, onTraining, onDirtyChange }: 
     </section>
     <div className="dataset-library-heading"><span>{configs.length} saved configuration revision(s)</span><button className="secondary" disabled={dirty || !configs.length} onClick={onTraining}>Open pre-training</button></div>
     {loading && <p role="status">Loading configurations…</p>}
-    {configs.map((saved) => <article key={saved.id} className="card training-config-card"><div><h3>{saved.name} · {saved.trainingKind ?? "smoke"} · Config revision {saved.revision}</h3><p>{artifactId("CFG", saved.id)} · {datasetName(saved.source.datasetVersionId, saved.source.datasetName)} · Dataset v{saved.source.datasetVersion} · {saved.configuration.vocabSize.toLocaleString()} vocabulary · {saved.configuration.contextLength} context · {saved.configuration.maxSteps} steps</p></div><div className="training-actions"><button className="secondary" disabled={busy || dirty} onClick={() => { const value = fromSaved(saved); setDraft(value); setBaseline(value); }}>Load settings</button><a className="secondary" href={modelConfigExport(projectId, saved.id)}><Download size={14}/>Export</a><button className="text-button" disabled={busy || dirty} onClick={() => void remove(saved)}>Delete</button></div></article>)}
+    {!!configs.length && <ArtifactList items={configs} label="Saved configurations" searchText={(saved) => `${saved.name} ${saved.trainingKind ?? "smoke"} ${saved.revision} ${saved.id} ${shortArtifactId("CFG", saved.id, configs.map((item) => item.id))} ${datasetName(saved.source.datasetVersionId, saved.source.datasetName)}`}>
+      {(saved) => <article key={saved.id} className="card training-config-card"><div><h3>{shortArtifactId("CFG", saved.id, configs.map((item) => item.id))} · {saved.name} · {saved.trainingKind ?? "smoke"} · Config revision {saved.revision}</h3><p>{artifactId("CFG", saved.id)} · {datasetName(saved.source.datasetVersionId, saved.source.datasetName)} · Dataset v{saved.source.datasetVersion} · {saved.configuration.vocabSize.toLocaleString()} vocabulary · {saved.configuration.contextLength} context · {saved.configuration.maxSteps} steps</p></div><div className="training-actions"><button className="secondary" disabled={busy || dirty} onClick={() => { const value = fromSaved(saved); setDraft(value); setBaseline(value); }}>Load settings</button><a className="secondary" href={modelConfigExport(projectId, saved.id)}><Download size={14}/>Export</a><button className="text-button" disabled={busy || dirty} onClick={() => void remove(saved)}>Delete</button></div></article>}
+    </ArtifactList>}
   </div>;
 }

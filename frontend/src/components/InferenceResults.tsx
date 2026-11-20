@@ -1,10 +1,27 @@
 import { useCallback, useEffect, useState } from "react";
 import { annotationExport, inferenceDownload, listAnnotations, saveAnnotation } from "../services/inference";
-import { inferenceActive, type Annotation, type Generation, type InferenceRun } from "../types/inference";
+import { inferenceActive, type Annotation, type Generation, type InferenceRun, type InferenceSource } from "../types/inference";
+import { artifactId, shortArtifactId } from "../utils/artifactId";
 import { GeneratedText } from "./GeneratedText";
+import { ArtifactList } from "./ArtifactList";
 
-export function InferenceHistory({ runs, selected, onSelect }: { runs: InferenceRun[]; selected?: InferenceRun; onSelect: (id: string) => void }) {
-  return <div className="tokenizer-run-list">{runs.map((r) => <button key={r.id} className={`card tokenizer-run-choice ${selected?.id === r.id ? "selected" : ""}`} aria-pressed={selected?.id === r.id} onClick={() => onSelect(r.id)}><strong>{r.kind === "generation" ? "Completion" : "Evaluation"} · {r.status}</strong><span>Step {r.checkpoints.map((c) => c.step).join(" / ")}</span><small>{new Date(r.createdAt).toLocaleString()}</small></button>)}</div>;
+export function InferenceHistory({ runs, sources = [], selected, onSelect }: { runs: InferenceRun[]; sources?: InferenceSource[]; selected?: InferenceRun; onSelect: (id: string) => void }) {
+  const trainingPeers = sources.length ? sources.map((source) => source.id) : runs.map((run) => run.trainingRunId);
+  const references = (run: InferenceRun) => {
+    const source = sources.find((item) => item.id === run.trainingRunId);
+    const checkpoints = source?.checkpoints.map((checkpoint) => checkpoint.id) ?? run.checkpoints.map((checkpoint) => checkpoint.id);
+    return {
+      training: shortArtifactId("RUN", run.trainingRunId, trainingPeers),
+      checkpoints: run.checkpoints.map((checkpoint) => ({ ...checkpoint, reference: shortArtifactId("CKP", checkpoint.id, checkpoints) })),
+    };
+  };
+  return <ArtifactList items={runs} label="Saved inference runs" className="tokenizer-run-list" searchText={(run) => {
+    const refs = references(run);
+    return [run.kind, run.status, run.id, run.trainingRunId, refs.training, artifactId("RUN", run.trainingRunId), ...refs.checkpoints.flatMap((checkpoint) => [checkpoint.id, checkpoint.reference, artifactId("CKP", checkpoint.id), `step ${checkpoint.step}`])].join(" ");
+  }}>{(run) => {
+    const refs = references(run);
+    return <button key={run.id} className={`card tokenizer-run-choice ${selected?.id === run.id ? "selected" : ""}`} aria-pressed={selected?.id === run.id} onClick={() => onSelect(run.id)}><strong>{run.kind === "generation" ? "Completion" : "Evaluation"} · {run.status}</strong><span>Training {refs.training}</span><span>{refs.checkpoints.map((checkpoint) => `Step ${checkpoint.step} · ${checkpoint.reference}`).join(" / ")}</span><small>{new Date(run.createdAt).toLocaleString()} · {selected?.id === run.id ? "Selected" : "View results"}</small></button>;
+  }}</ArtifactList>;
 }
 
 export function InferenceResults({ projectId, run, busy, onAction, onDirtyChange }: { projectId: string; run: InferenceRun; busy: boolean; onAction: (action: "cancel" | "retry" | "delete") => void; onDirtyChange?: (dirty: boolean) => void }) {

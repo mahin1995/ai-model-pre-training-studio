@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { artifactId, shortArtifactId } from "../utils/artifactId";
+import { artifactId } from "../utils/artifactId";
 import { Check, ChevronLeft, ChevronRight, RefreshCw, Save } from "lucide-react";
 import type { CorrectionPage, DatasetDetail, DatasetJob } from "../types/datasets";
 import { getCorrectionPage, publishCorrections, saveCorrection } from "../services/datasets";
 import { applySuggestion, cleanReviewText, reviewSuggestions } from "../features/dataset-review/text";
 
-export function DatasetReview({ projectId, dataset, active, onQueued, onDirtyChange }: {
+export function DatasetReview({ projectId, dataset, active, versionReference, onQueued, onDirtyChange }: {
   projectId: string; dataset: DatasetDetail; active: boolean;
+  versionReference: (id: string) => string;
   onQueued: (job: DatasetJob) => void; onDirtyChange: (dirty: boolean) => void;
 }) {
   const [versionId, setVersionId] = useState(
@@ -86,7 +87,7 @@ export function DatasetReview({ projectId, dataset, active, onQueued, onDirtyCha
     {notice && <p className="notice" role="status">{notice}</p>}
     <div className="review-toolbar">
       <label>Parent version<select aria-label="Parent version" value={versionId} disabled={blocked || dirty} onChange={(e) => { setVersionId(e.target.value); setPage(1); setNotice(""); }}>
-        {dataset.versions.map((v) => <option key={v.id} value={v.id}>Dataset v{v.version} · {shortArtifactId("DSV", v.id, dataset.versions.map((version) => version.id))}</option>)}
+        {dataset.versions.map((v) => <option key={v.id} value={v.id}>Dataset v{v.version} · {versionReference(v.id)}</option>)}
       </select></label>
       <button className="secondary" disabled={blocked || dirty} onClick={() => setReload((v) => v + 1)}><RefreshCw size={14}/> Reload saved draft</button>
       {dirty && <span className="review-unsaved" role="status">Unsaved edits — save or undo before leaving.</span>}
