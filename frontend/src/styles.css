@@ -2278,6 +2278,7 @@ h1 {
   line-height: 1.8;
 }
 .dataset-caption {
+  overflow-wrap: anywhere;
   color: #606f57;
   font-size: 11px;
   line-height: 1.8;
@@ -2638,7 +2639,7 @@ h1 {
 .inference-table caption { text-align: left; padding: 12px 0; font-weight: 600; }
 .inference-table th, .inference-table td { border-bottom: 1px solid var(--border, #d5dece); padding: 13px 10px; font-size: 13px; }
 .checkpoint-options { display: flex; flex-wrap: wrap; gap: 20px; padding: 20px; border: 1px solid var(--border, #d5dece); border-radius: 5px; margin-top: 24px; }
-.checkpoint-options label { display: inline-flex; align-items: center; gap: 8px; }
+.checkpoint-options label { display: inline-flex; align-items: center; gap: 8px; overflow-wrap: anywhere; min-width: 0; }
 .inference-page .checkpoint-options input { width: auto; }
 .prompt-editor-row { display: grid; gap: 12px; padding: 16px 0; border-top: 1px solid var(--border, #d5dece); }
 .annotation-editor { display: grid; gap: 13px; padding-top: 12px; }

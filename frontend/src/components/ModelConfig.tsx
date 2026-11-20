@@ -5,6 +5,8 @@ import type { PreparationRun, SourceVersion } from "../types/tokenizers";
 import { defaultSmokeSettings, type ModelConfig as SavedConfig, type SmokeSettings, type TrainingKind } from "../types/training";
 import { listRuns, listSources } from "../services/tokenizers";
 import { deleteModelConfig, listModelConfigs, modelConfigExport, saveModelConfig } from "../services/training";
+import { artifactId } from "../utils/artifactId";
+import { ArtifactIdHelp } from "./ArtifactIdHelp";
 
 type Draft = { trainingKind: TrainingKind; name: string; sequenceRunId: string; settings: SmokeSettings & { epochs: number } };
 const emptyDraft = (): Draft => ({ trainingKind: "smoke", name: "Tiny GPT-2 smoke test", sequenceRunId: "", settings: { ...defaultSmokeSettings, epochs: 3 } });
@@ -45,6 +47,7 @@ function ConfigWorkspace({ projectId, onTokenizer, onTraining, onDirtyChange }: 
     return { trainingKind: saved.trainingKind ?? "smoke", name: saved.name, sequenceRunId: saved.source.sequenceRunId, settings };
   }
   const selected = sequences.find((s) => s.id === draft.sequenceRunId);
+  const datasetName = (versionId: string, fallback: string) => sources.find((v) => v.versionId === versionId)?.datasetName ?? fallback;
   const tokenizer = tokenizers.find((t) => t.id === selected?.tokenizerRunId);
   const vocab = tokenizer?.manifest?.actualVocabSize ?? 0;
   const context = selected?.manifest?.sequenceLength ?? 0;
@@ -70,7 +73,9 @@ function ConfigWorkspace({ projectId, onTokenizer, onTraining, onDirtyChange }: 
     <section className="card training-form"><span className="eyebrow">RANDOM-WEIGHT CAUSAL MODEL</span><h2>Start small. Verify every connection.</h2><p>Save an immutable configuration tied to reviewed sequences. Choose a fixed-subset smoke check or an epoch-based whole-dataset pilot.</p>
       <form onSubmit={(e) => void save(e)}><fieldset disabled={busy || loading} className="saving-fieldset">
         <div className="training-fields"><label>Training mode<select aria-label="Training mode" value={draft.trainingKind} onChange={(e) => { const mode = e.target.value as TrainingKind; setDraft({ ...draft, trainingKind: mode, name: mode === "pilot" ? "Whole-dataset pilot" : "Tiny GPT-2 smoke test", settings: { ...draft.settings, device: mode === "pilot" ? "cpu" : "auto", maxSteps: mode === "smoke" ? defaultSmokeSettings.maxSteps : draft.settings.maxSteps } }); }}><option value="smoke">Smoke test · up to two blocks</option><option value="pilot">Whole-dataset pilot · all train blocks</option></select></label><label>Configuration name<input required maxLength={100} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })}/></label>
-          <label>Completed sequence run<select aria-label="Completed sequence run" required value={draft.sequenceRunId} onChange={(e) => setDraft({ ...draft, sequenceRunId: e.target.value })}><option value="">Choose reviewed training sequences</option>{sequences.map((r) => <option key={r.id} value={r.id} disabled={!eligible(r)}>{r.datasetName} · v{r.datasetVersion} · {r.settings.sequenceLength} tokens · {r.status}{!eligible(r) ? " · unavailable / review permission" : ""}</option>)}</select></label></div>
+          <label>Completed sequence run<select aria-label="Completed sequence run" required value={draft.sequenceRunId} onChange={(e) => setDraft({ ...draft, sequenceRunId: e.target.value })}><option value="">Choose reviewed training sequences</option>{sequences.map((r) => <option key={r.id} value={r.id} disabled={!eligible(r)}>{artifactId("SEQ", r.id)} · {datasetName(r.datasetVersionId, r.datasetName)} · Dataset v{r.datasetVersion} · {r.settings.sequenceLength} tokens · {r.status}{!eligible(r) ? " · unavailable / review permission" : ""}</option>)}</select></label></div>
+        <ArtifactIdHelp/>
+        {selected && <p className="dataset-caption">Source: Datasets → {datasetName(selected.datasetVersionId, selected.datasetName)} · Dataset v{selected.datasetVersion} · {artifactId("DSV", selected.datasetVersionId)} → Tokenizer {selected.tokenizerRunId ? artifactId("TOK", selected.tokenizerRunId) : "unavailable"} → Sequences {artifactId("SEQ", selected.id)} <button type="button" className="text-button" onClick={onTokenizer}>Open tokenizer</button></p>}
         {selected && <div className="dataset-stats"><div><strong>{vocab.toLocaleString()}</strong><span>Actual vocabulary · read-only</span></div><div><strong>{context}</strong><span>Context / sequence length · read-only</span></div><div><strong>{selected.manifest?.counts?.train.sequences}</strong><span>{draft.trainingKind === "pilot" ? "Training blocks · uses all" : "Available training sequences · uses up to two"}</span></div></div>}
         <div className="training-fields">
           <label>Layers<select aria-label="Layers" value={draft.settings.layers} onChange={(e) => change("layers", Number(e.target.value))}>{[2,4].map((n) => <option key={n}>{n}</option>)}</select></label>
@@ -90,6 +95,6 @@ function ConfigWorkspace({ projectId, onTokenizer, onTraining, onDirtyChange }: 
     </section>
     <div className="dataset-library-heading"><span>{configs.length} saved configuration revision(s)</span><button className="secondary" disabled={dirty || !configs.length} onClick={onTraining}>Open pre-training</button></div>
     {loading && <p role="status">Loading configurations…</p>}
-    {configs.map((saved) => <article key={saved.id} className="card training-config-card"><div><h3>{saved.name} · {saved.trainingKind ?? "smoke"} · revision {saved.revision}</h3><p>{saved.source.datasetName} v{saved.source.datasetVersion} · {saved.configuration.vocabSize.toLocaleString()} vocabulary · {saved.configuration.contextLength} context · {saved.configuration.maxSteps} steps</p></div><div className="training-actions"><button className="secondary" disabled={busy || dirty} onClick={() => { const value = fromSaved(saved); setDraft(value); setBaseline(value); }}>Load settings</button><a className="secondary" href={modelConfigExport(projectId, saved.id)}><Download size={14}/>Export</a><button className="text-button" disabled={busy || dirty} onClick={() => void remove(saved)}>Delete</button></div></article>)}
+    {configs.map((saved) => <article key={saved.id} className="card training-config-card"><div><h3>{saved.name} · {saved.trainingKind ?? "smoke"} · Config revision {saved.revision}</h3><p>{artifactId("CFG", saved.id)} · {datasetName(saved.source.datasetVersionId, saved.source.datasetName)} · Dataset v{saved.source.datasetVersion} · {saved.configuration.vocabSize.toLocaleString()} vocabulary · {saved.configuration.contextLength} context · {saved.configuration.maxSteps} steps</p></div><div className="training-actions"><button className="secondary" disabled={busy || dirty} onClick={() => { const value = fromSaved(saved); setDraft(value); setBaseline(value); }}>Load settings</button><a className="secondary" href={modelConfigExport(projectId, saved.id)}><Download size={14}/>Export</a><button className="text-button" disabled={busy || dirty} onClick={() => void remove(saved)}>Delete</button></div></article>)}
   </div>;
 }

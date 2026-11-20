@@ -5,6 +5,10 @@ import { smokeActive, type ModelConfig, type SmokeRun, type TrainingMetric, type
 import { checkpointDownload, deleteSmoke, listModelConfigs, listSmokeRuns, smokeAction, smokeDownload, smokeMetrics, startSmoke, pilotPreview } from "../services/training";
 import { TrainingRuntime } from "./TrainingRuntime";
 import { GeneratedText } from "./GeneratedText";
+import { artifactId } from "../utils/artifactId";
+import { ArtifactIdHelp } from "./ArtifactIdHelp";
+import { listSources } from "../services/tokenizers";
+import type { SourceVersion } from "../types/tokenizers";
 
 export function PreTraining({ project, onSetup, onConfig }: { project: Project | null; onSetup: () => void; onConfig: () => void }) {
   if (!project?.revision) return <section className="empty-card"><FlaskConical size={36}/><h2>Save a project first.</h2><button className="primary" onClick={onSetup}>Project setup</button></section>;
@@ -13,6 +17,7 @@ export function PreTraining({ project, onSetup, onConfig }: { project: Project |
 
 function TrainingWorkspace({ projectId, onConfig }: { projectId: string; onConfig: () => void }) {
   const [configs, setConfigs] = useState<ModelConfig[]>([]);
+  const [sources, setSources] = useState<SourceVersion[]>([]);
   const [runs, setRuns] = useState<SmokeRun[]>([]);
   const [mode, setMode] = useState<TrainingKind>("smoke");
   const [preview, setPreview] = useState<PilotPreview | null>(null);
@@ -29,9 +34,9 @@ function TrainingWorkspace({ projectId, onConfig }: { projectId: string; onConfi
   const config = modeConfigs.find((c) => c.id === configId) ?? modeConfigs[0];
   const active = runs.some(smokeActive);
   const refresh = useCallback(async (signal?: AbortSignal) => {
-    const [nextConfigs, nextRuns, pilots] = await Promise.all([listModelConfigs(projectId, signal), listSmokeRuns(projectId, signal), listSmokeRuns(projectId, signal, "pilot")]);
+    const [nextConfigs, nextRuns, pilots, versions] = await Promise.all([listModelConfigs(projectId, signal), listSmokeRuns(projectId, signal), listSmokeRuns(projectId, signal, "pilot"), listSources(projectId, signal).catch(() => [])]);
     if (signal?.aborted) return;
-    setConfigs(nextConfigs); setRuns([...nextRuns, ...pilots].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    setConfigs(nextConfigs); setSources(versions); setRuns([...nextRuns, ...pilots].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
   }, [projectId]);
   useEffect(() => {
     const controller = new AbortController();
@@ -71,20 +76,21 @@ function TrainingWorkspace({ projectId, onConfig }: { projectId: string; onConfi
     {error && <div className="error-banner" role="alert">{error}</div>}{notice && <p className="notice" role="status">{notice}</p>}
     <TrainingRuntime projectId={projectId} onReport={setRuntime}/>
     <section className="card training-form"><span className="eyebrow">BOUNDED PRE-TRAINING</span><h2>{mode === "pilot" ? "Train on every selected training block." : "Run a small, measurable training check."}</h2><label>Run mode<select aria-label="Run mode" value={mode} disabled={busy} onChange={(e) => { setMode(e.target.value as TrainingKind); setConfigId(""); }}><option value="smoke">Smoke test</option><option value="pilot">Whole-dataset pilot</option></select></label><p>{mode === "pilot" ? "Start with random weights, visit all blocks each epoch and measure coverage. Independent evaluation is separate." : "Train on up to two training blocks to check numerical stability and checkpoints."}</p>
-      <label>Saved model configuration<select aria-label="Saved model configuration" disabled={busy || loading} value={config?.id ?? ""} onChange={(e) => setConfigId(e.target.value)}><option value="">Choose a saved configuration</option>{modeConfigs.map((c) => <option key={c.id} value={c.id}>{c.name} · revision {c.revision} · {c.configuration.maxSteps} steps</option>)}</select></label>
-      {config && <p className="dataset-caption">{config.source.datasetName} v{config.source.datasetVersion} · {config.configuration.vocabSize.toLocaleString()} vocabulary · {config.configuration.contextLength} context · {config.configuration.device} / FP32 · {config.configuration.timeLimitSeconds}s time limit</p>}
+      <label>Saved model configuration<select aria-label="Saved model configuration" disabled={busy || loading} value={config?.id ?? ""} onChange={(e) => setConfigId(e.target.value)}><option value="">Choose a saved configuration</option>{modeConfigs.map((c) => <option key={c.id} value={c.id}>{artifactId("CFG", c.id)} · {c.name} · Config revision {c.revision} · {c.configuration.maxSteps} steps</option>)}</select></label>
+      <ArtifactIdHelp/>
+      {config && <div className="info-note" aria-label="Selected configuration source"><strong>Source of this configuration</strong><p>Dataset {sources.find((s) => s.versionId === config.source.datasetVersionId)?.datasetName ?? config.source.datasetName} · Dataset v{config.source.datasetVersion} · {artifactId("DSV", config.source.datasetVersionId)} → Tokenizer {artifactId("TOK", config.source.tokenizerRunId)} → Sequences {artifactId("SEQ", config.source.sequenceRunId)} → {artifactId("CFG", config.id)} · Config revision {config.revision}</p><p className="dataset-caption">{config.configuration.vocabSize.toLocaleString()} vocabulary · {config.configuration.contextLength} context · {config.configuration.device} / FP32 · {config.configuration.timeLimitSeconds}s time limit</p></div>}
       {mode === "pilot" && (preview?.modelConfigId === config?.id && preview ? <div className="info-note pilot-preview" aria-label="Pilot execution plan"><p>{preview.trainingBlocks} training blocks · {preview.trainingDocuments} documents · {preview.epochs} epochs · {preview.totalSteps} updates</p><p>{preview.targetTokensPerEpoch.toLocaleString()} supervised targets per epoch · checkpoints at steps {preview.checkpointSteps.join(", ")}</p><p>Estimated artifacts: {(preview.estimatedStorageBytes/1024**2).toFixed(1)} MiB · CPU / FP32 · {preview.timeLimitSeconds}s limit</p>{preview.warnings.map((w) => <p key={w}>{w}</p>)}</div> : <p role={previewError ? "alert" : "status"}>{previewError || (config ? "Validating complete pilot plan…" : "Save a pilot configuration in Model Config first.")}</p>)}
       <div className="training-actions"><button className="primary" disabled={busy || loading || !config || !deviceReady || (mode === "pilot" && preview?.modelConfigId !== config.id)} onClick={() => void command("start")}>{mode === "pilot" ? "Start pilot" : "Run smoke test"}</button><button className="secondary" onClick={onConfig}>Model configuration</button><button className="text-button" disabled={busy || loading} onClick={() => { void refresh().catch((e: unknown) => setError(e instanceof Error ? e.message : "Refresh failed.")); }}>Refresh runs</button></div>
       {!runtime && <p className="dataset-caption">Check the training runtime above before starting.</p>}
     </section>
     {loading ? <p role="status">Loading training history…</p> : !runs.length ? <section className="empty-card"><FlaskConical size={36}/><h2>No training runs yet.</h2><p>Save a configuration, check the executor and start a bounded run.</p></section> : <>
-      <div className="tokenizer-run-list">{runs.map((r) => <button className={`card tokenizer-run-choice ${selected?.id === r.id ? "selected" : ""}`} aria-pressed={selected?.id === r.id} key={r.id} onClick={() => setSelectedId(r.id)}><strong>{r.trainingKind === "pilot" ? (r.parentRunId ? "Resumed pilot" : "Whole-dataset pilot") : (r.parentRunId ? "Resume verification" : "Smoke test")} · {r.status}</strong><span>{r.verdict ?? `${r.metrics.step ?? 0} / ${r.configuration.maxSteps} steps`}</span><small>{new Date(r.createdAt).toLocaleString()}</small></button>)}</div>
-      {selected && <RunDetails key={selected.id} projectId={projectId} run={selected} busy={busy} onAction={(a, cp) => void command(a, cp)}/>}
+      <div className="tokenizer-run-list">{runs.map((r) => <button className={`card tokenizer-run-choice ${selected?.id === r.id ? "selected" : ""}`} aria-pressed={selected?.id === r.id} key={r.id} onClick={() => setSelectedId(r.id)}><strong>{r.trainingKind === "pilot" ? (r.parentRunId ? "Resumed pilot" : "Whole-dataset pilot") : (r.parentRunId ? "Resume verification" : "Smoke test")} · {r.status}</strong><span>{artifactId("RUN", r.id)} · {r.verdict ?? `${r.metrics.step ?? 0} / ${r.configuration.maxSteps} steps`}</span><small>{new Date(r.createdAt).toLocaleString()}</small></button>)}</div>
+      {selected && <RunDetails key={selected.id} projectId={projectId} run={selected} config={configs.find((c) => c.id === selected.modelConfigId)} busy={busy} onAction={(a, cp) => void command(a, cp)}/>}
     </>}
   </div>;
 }
 
-function RunDetails({ projectId, run, busy, onAction }: { projectId: string; run: SmokeRun; busy: boolean; onAction: (action: "cancel" | "retry" | "resume" | "delete", checkpoint?: string) => void }) {
+function RunDetails({ projectId, run, config, busy, onAction }: { projectId: string; run: SmokeRun; config?: ModelConfig; busy: boolean; onAction: (action: "cancel" | "retry" | "resume" | "delete", checkpoint?: string) => void }) {
   const [events, setEvents] = useState<TrainingMetric[]>([]);
   const [error, setError] = useState("");
   const [checkpointId, setCheckpointId] = useState("");
@@ -105,6 +111,7 @@ function RunDetails({ projectId, run, busy, onAction }: { projectId: string; run
   const checkpoint = intermediate.find((c) => c.id === checkpointId) ?? intermediate[0];
   return <section className="card smoke-details"><div className="card-heading"><div><span className="pill">{run.status}{run.verdict ? ` · ${run.verdict}` : ""}</span><h2>{pilot ? "Whole-dataset pilot" : (run.parentRunId ? "Resume verification" : "Training diagnostic")}</h2><p>{run.elapsedSeconds.toFixed(1)}s elapsed · {run.runtime.device} · FP32</p></div><div className="training-actions">{active ? <button className="secondary" disabled={busy || run.cancelRequested} onClick={() => onAction("cancel")}>{run.cancelRequested ? "Cancelling…" : "Cancel run"}</button> : <><button className="secondary" disabled={busy} onClick={() => onAction("retry")}>Retry from scratch</button><button className="text-button" disabled={busy} onClick={() => onAction("delete")}>Delete run</button></>}</div></div>
     {run.error && <p className="error-banner" role="alert">{run.error}</p>}
+    <p className="dataset-caption">{artifactId("RUN", run.id)} · {config ? `${config.name} · Config revision ${config.revision} · ` : "Configuration "}{artifactId("CFG", run.modelConfigId)}{run.parentRunId ? ` · Resumed from ${artifactId("RUN", run.parentRunId)}` : ""}</p>
     {active && <p role="status">{run.status === "training" ? (pilot ? "Training on all selected training blocks." : "Training on the fixed diagnostic subset.") : `Stage: ${run.status}.`}</p>}
     <progress aria-label="Optimizer step progress" max={run.configuration.maxSteps} value={m.step ?? 0}/>
     <div className="dataset-stats"><div><strong>{m.step ?? 0} / {run.configuration.maxSteps}</strong><span>Optimizer steps</span></div><div><strong>{m.loss?.toFixed(4) ?? "—"}</strong><span>Latest training loss</span></div><div><strong>{m.targetTokensPerSecond?.toFixed(0) ?? "—"}</strong><span>Supervised target tokens / second</span></div></div>
@@ -120,8 +127,8 @@ function RunDetails({ projectId, run, busy, onAction }: { projectId: string; run
       <details className="training-sample"><summary>Generated sample (pipeline check)</summary><p>Prompt: {report.sample.prompt}</p><GeneratedText text={report.sample.text}/><p className="dataset-caption">A small-corpus experiment does not establish readable or reliable output. Byte-level generation may produce incomplete characters.</p></details>
     </>}
     <div className="training-checkpoints"><h3>Verified checkpoints</h3>{!run.checkpoints.length && <p>{pilot ? "Checkpoints appear at the planned epoch boundaries and completion." : "Checkpoints appear after every 50 optimizer steps and at completion."}</p>}
-      {run.checkpoints.map((c) => <div className="training-checkpoint" key={c.id}><a className="secondary" href={checkpointDownload(projectId, run.id, c.id, run.trainingKind ?? "smoke")}>Download step {c.step}</a><code>{c.sha256}</code></div>)}
-      {(run.status === "completed" || (pilot && ["failed", "cancelled"].includes(run.status))) && <div className="training-actions"><label>Resume checkpoint<select aria-label="Resume checkpoint" value={checkpoint?.id ?? ""} disabled={!intermediate.length} onChange={(e) => setCheckpointId(e.target.value)}>{!intermediate.length && <option value="">No intermediate checkpoint</option>}{intermediate.map((c) => <option key={c.id} value={c.id}>Step {c.step} → {run.configuration.maxSteps}</option>)}</select></label><button className="secondary" disabled={busy || !checkpoint} onClick={() => onAction("resume", checkpoint?.id)}>{pilot ? "Resume pilot" : "Resume verification"}</button></div>}
+      {run.checkpoints.map((c) => <div className="training-checkpoint" key={c.id}><a className="secondary" href={checkpointDownload(projectId, run.id, c.id, run.trainingKind ?? "smoke")}>Download step {c.step} · {artifactId("CKP", c.id)}</a><code>{c.sha256}</code></div>)}
+      {(run.status === "completed" || (pilot && ["failed", "cancelled"].includes(run.status))) && <div className="training-actions"><label>Resume checkpoint<select aria-label="Resume checkpoint" value={checkpoint?.id ?? ""} disabled={!intermediate.length} onChange={(e) => setCheckpointId(e.target.value)}>{!intermediate.length && <option value="">No intermediate checkpoint</option>}{intermediate.map((c) => <option key={c.id} value={c.id}>Step {c.step} · {artifactId("CKP", c.id)} → {run.configuration.maxSteps}</option>)}</select></label><button className="secondary" disabled={busy || !checkpoint} onClick={() => onAction("resume", checkpoint?.id)}>{pilot ? "Resume pilot" : "Resume verification"}</button></div>}
     </div>
   </section>;
 }
