@@ -17,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import type { Project } from "../types/project";
-import { artifactId } from "../utils/artifactId";
+import { artifactId, shortArtifactId } from "../utils/artifactId";
 import {
   defaultProcessing,
   isActiveJob,
@@ -825,12 +825,13 @@ function DatasetWorkspace({ projectId, onDirtyChange }: { projectId: string; onD
                         <option value="">Raw import</option>
                         {selected.versions.map((v) => (
                           <option key={v.id} value={v.id}>
-                            Dataset v{v.version} · {artifactId("DSV", v.id)}
+                            Dataset v{v.version} · {shortArtifactId("DSV", v.id, selected.versions.map((version) => version.id))}
                           </option>
                         ))}
                       </select>
                     )}
                   </Field>
+                  {versionId && <details className="dataset-caption"><summary>Full version reference</summary><p>{artifactId("DSV", versionId)}</p></details>}
                   {versionId && (
                     <Field label="Preview split">
                       {(id) => (
@@ -1125,13 +1126,13 @@ function DatasetWorkspace({ projectId, onDirtyChange }: { projectId: string; onD
                         >
                           {selected.versions.map((v) => (
                             <option key={v.id} value={v.id}>
-                              Dataset v{v.version} · {artifactId("DSV", v.id)} ·{" "}
-                              {new Date(v.createdAt).toLocaleString()}
+                              Dataset v{v.version} · {shortArtifactId("DSV", v.id, selected.versions.map((version) => version.id))}
                             </option>
                           ))}
                         </select>
                       )}
                     </Field>
+                    <details className="dataset-caption"><summary>Full version reference</summary><p>{artifactId("DSV", selectedVersion.id)}</p></details>
                     <a
                       className="secondary"
                       href={downloadUrl(

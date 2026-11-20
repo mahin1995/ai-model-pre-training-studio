@@ -6,7 +6,7 @@ import { cancelPreparation, deletePreparation, listRuns, listSources, retryPrepa
 import { PreparationStatus, RunDownloads } from "./PreparationStatus";
 import { TokenizerPlayground } from "./TokenizerPlayground";
 import { SequencePanel } from "./SequencePanel";
-import { artifactId } from "../utils/artifactId";
+import { artifactId, shortArtifactId } from "../utils/artifactId";
 import { ArtifactIdHelp } from "./ArtifactIdHelp";
 
 export function Tokenizer({ project, onSetup, onDatasets }: { project: Project | null; onSetup: () => void; onDatasets: () => void }) {
@@ -78,7 +78,7 @@ function TokenizerWorkspace({ projectId, onDatasets }: { projectId: string; onDa
     {error && <div className="error-banner" role="alert">{error}</div>}{notice && <p className="notice" role="status">{notice}</p>}
     <section className="card tokenizer-create"><div className="form-heading"><span className="eyebrow">CUSTOM BYTE-LEVEL BPE</span><h2>A vocabulary for your own text.</h2><p>Fit on reviewed training documents, inspect the saved tokenizer, then export sequences. Runs locally on CPU.</p></div>
       <form onSubmit={(event) => void train(event)}><fieldset disabled={busy || loading} className="saving-fieldset tokenizer-create-fields">
-        <label>Reviewed dataset version<select aria-label="Reviewed dataset version" required value={versionId} onChange={(e) => setVersionId(e.target.value)}><option value="">Choose an eligible reviewed version</option>{sources.map((source) => <option key={source.versionId} value={source.versionId} disabled={!source.eligible}>{artifactId("DSV", source.versionId)} · {source.datasetName} · Dataset v{source.version} · {source.eligible ? `${source.trainingRecords} training records` : source.reason}</option>)}</select></label>
+        <label>Reviewed dataset version<select aria-label="Reviewed dataset version" required value={versionId} onChange={(e) => setVersionId(e.target.value)}><option value="">Choose an eligible reviewed version</option>{sources.map((source) => <option key={source.versionId} value={source.versionId} disabled={!source.eligible}>{shortArtifactId("DSV", source.versionId, sources.map((item) => item.versionId))} · {source.datasetName} · Dataset v{source.version} · {source.eligible ? `${source.trainingRecords} training records` : source.reason}</option>)}</select></label>
         <label>Vocabulary target<input aria-label="Vocabulary target" type="number" min={260} max={32000} step={1} required value={Number.isNaN(vocab) ? "" : vocab} onChange={(e) => setVocab(e.target.valueAsNumber)}/></label>
         <button className="primary" disabled={!versionId || !Number.isInteger(vocab) || vocab < 260 || vocab > 32000} type="submit">Train tokenizer</button>
       </fieldset></form>

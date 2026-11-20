@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { previewSequences } from "../services/tokenizers";
 import { activeRun, type PreparationRun, type RunKind, type SequencePreview, type SplitName } from "../types/tokenizers";
 import { PreparationStatus, RunDownloads } from "./PreparationStatus";
-import { artifactId } from "../utils/artifactId";
+import { artifactId, shortArtifactId } from "../utils/artifactId";
 
 export function SequencePanel({ projectId, tokenizer, datasetName, runs, busy, onCreate, onAction }: {
   projectId: string; tokenizer: PreparationRun; datasetName: string; runs: PreparationRun[]; busy: boolean;
@@ -32,7 +32,7 @@ export function SequencePanel({ projectId, tokenizer, datasetName, runs, busy, o
       <button className="primary" disabled={busy || activeRun(tokenizer)} onClick={() => void onCreate(length).then((run) => { if (run) { setSelectedId(run.id); setPage(1); } })}>Generate sequences</button></div>
     <p className="dataset-caption">Non-overlapping blocks · right padding · labels stay unshifted · padding labels = -100. No model is trained here.</p>
     {runs.length > 0 && <><label>Sequence run<select aria-label="Sequence run" value={selected?.id ?? ""} onChange={(e) => { setSelectedId(e.target.value); setPage(1); }}>
-      {runs.map((run) => <option key={run.id} value={run.id}>{artifactId("SEQ", run.id)} · {run.settings.sequenceLength} tokens · {run.status} · {new Date(run.createdAt).toLocaleString()}</option>)}
+      {runs.map((run) => <option key={run.id} value={run.id}>{shortArtifactId("SEQ", run.id, runs.map((item) => item.id))} · {run.settings.sequenceLength} tokens · {run.status}</option>)}
     </select></label>
       {selected && <p className="dataset-caption">Source: Datasets → {datasetName} · Dataset v{selected.datasetVersion} · {artifactId("DSV", selected.datasetVersionId)} → Tokenizer {artifactId("TOK", tokenizer.id)} → Sequences {artifactId("SEQ", selected.id)}</p>}
       {selected && <PreparationStatus run={selected} kind="sequence-runs" busy={busy} onAction={onAction}/>}
