@@ -1,5 +1,0 @@
-# LoRA fine-tuning additions for a training runtime (Step 15). Installed by
-# scripts/setup_training.py --finetune on top of requirements-training.txt; they
-# resolve without changing any package pinned there. Verified with Torch 2.11.0+cu128.
-peft==0.22.0
-accelerate==1.16.0
