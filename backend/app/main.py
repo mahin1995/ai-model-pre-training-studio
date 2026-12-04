@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
 from psycopg_pool import PoolTimeout
 
-from .config import ROOT, database_url
+from .config import ROOT, data_root, database_url
 from .database import make_pool, migrate
 from .environment import inspect_environment
 from .schemas import Project
@@ -24,6 +24,11 @@ from .tokenizers.router import tokenizer_router, sequence_router
 from .models.router import router as models_router
 from .training.router import router as training_router
 from .inference.router import router as inference_router
+from .base_models.router import router as base_models_router
+from .base_models.bakeoff_router import router as bakeoff_router
+from .base_models.jobs import ImportWorker
+from .base_models.jobs_router import router as base_model_jobs_router
+from .sft.router import router as sft_router
 
 # Pool messages may include connection details; return actionable generic errors instead.
 logging.getLogger("psycopg.pool").setLevel(logging.CRITICAL)
@@ -41,14 +46,18 @@ def create_app(url: str | None = None, *, enable_worker: bool = True) -> FastAPI
         except Exception:
             pool.close()
             raise RuntimeError("PostgreSQL startup failed. Check your .env connection settings and database availability.") from None
-        app.state.data_root = Path(os.getenv("STUDIO_DATA_DIR", str(ROOT / "data"))).expanduser().resolve()
+        app.state.data_root = data_root()
+        app.state.source_root = Path(os.getenv("STUDIO_SOURCE_DIR", str(ROOT / "doc")))
         worker = DatasetWorker(connection_url, app.state.data_root)
+        imports = ImportWorker(connection_url, app.state.data_root)
         if enable_worker:
             worker.start()
+            imports.start()
         try:
             yield
         finally:
             if enable_worker:
+                imports.stop()
                 worker.stop()
             pool.close()
 
@@ -61,6 +70,10 @@ def create_app(url: str | None = None, *, enable_worker: bool = True) -> FastAPI
     app.include_router(models_router)
     app.include_router(training_router)
     app.include_router(inference_router)
+    app.include_router(base_models_router)
+    app.include_router(bakeoff_router)
+    app.include_router(base_model_jobs_router)
+    app.include_router(sft_router)
 
     @app.exception_handler(RequestValidationError)
     def invalid_request(_request, exc):

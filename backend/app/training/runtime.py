@@ -17,6 +17,20 @@ def training_python():
     return Path(os.getenv('STUDIO_TRAINING_PYTHON', str(ROOT / '.venv-training/bin/python'))).expanduser().absolute()
 
 
+def finetune_python():
+    """Interpreter for base-model imports, bake-offs and LoRA work (Step 15).
+
+    STUDIO_FINETUNE_PYTHON wins; otherwise the CUDA environment created with
+    setup_training.py --environment .venv-training-cu128 --finetune; otherwise
+    the regular training interpreter.
+    """
+    explicit = os.getenv('STUDIO_FINETUNE_PYTHON')
+    if explicit:
+        return Path(explicit).expanduser().absolute()
+    cuda = ROOT / '.venv-training-cu128/bin/python'
+    return cuda.absolute() if cuda.exists() else training_python()
+
+
 def child_environment():
     return {'PATH': os.defpath, 'LANG': 'C.UTF-8', 'PYTHONPATH': str(BACKEND), 'PYTHONNOUSERSITE': '1',
             'HF_HUB_OFFLINE': '1', 'TRANSFORMERS_OFFLINE': '1', 'HF_HUB_DISABLE_TELEMETRY': '1',

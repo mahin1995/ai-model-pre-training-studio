@@ -2659,3 +2659,54 @@ h1 {
 .artifact-list-empty { padding: 18px; border: 1px dashed #c8d6c0; border-radius: 10px; color: #52664b; }
 .artifact-list-pagination { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 14px; font-size: 12px; color: #52664b; }
 .artifact-list-pagination button { min-height: 34px; }
+
+/* Step 15 fine-tuning: phases, bake-off comparison and answer review */
+.finetune-phases { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; list-style: none; padding: 0; margin: 18px 0 0; }
+.finetune-phase { display: flex; flex-direction: column; gap: 2px; border: 1px solid #dce3d7; border-radius: 6px; padding: 10px; background: #fbfcfa; }
+.finetune-phase strong { font-size: 16px; }
+.finetune-phase small { color: #6b7a70; }
+.finetune-phase.done { background: #e7eddc; border-color: #cbd7be; }
+.finetune-phase.current { border-color: #24352f; box-shadow: inset 0 0 0 1px #24352f; }
+.bakeoff-table td.bakeoff-pass { background: #e4efd8; color: #2f5a1f; font-weight: 600; }
+.bakeoff-table td.bakeoff-fail { background: #f8e4df; color: #8a2f1d; font-weight: 600; }
+.bakeoff-table th[title] { white-space: nowrap; }
+.bakeoff-review { margin-top: 24px; border-top: 1px solid #dce3d7; padding-top: 16px; }
+.bakeoff-item { margin-top: 14px; }
+.bakeoff-item h3 { font-size: 17px; margin: 10px 0 6px; }
+.bakeoff-excerpt { white-space: pre-wrap; max-height: 320px; overflow: auto; background: #f4f6f1; border: 1px solid #dce3d7; border-radius: 6px; padding: 12px; font-size: 12px; }
+.bakeoff-answers { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-top: 14px; }
+.bakeoff-answer { display: flex; flex-direction: column; gap: 10px; border: 1px solid #dce3d7; border-radius: 8px; padding: 14px; background: #fff; }
+.bakeoff-answer h4 { margin: 0; font-size: 14px; }
+.bakeoff-output { white-space: pre-wrap; margin: 0; line-height: 1.6; font-size: 14px; }
+.bakeoff-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bakeoff-choice span { min-width: 120px; font-size: 12px; color: #4b5c52; }
+.bakeoff-choice button { padding: 4px 10px; font-size: 12px; }
+@media (max-width: 850px) { .finetune-phases { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.bakeoff-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
+.bakeoff-toolbar label { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
+.bakeoff-toolbar select { width: auto; }
+.bakeoff-toolbar .bakeoff-check input { width: auto; margin: 0; }
+.bakeoff-toolbar button { display: inline-flex; align-items: center; gap: 4px; }
+
+/* Step 15: import and bake-off jobs started from the UI */
+.basejob-list { display: grid; gap: 10px; margin: 14px 0; }
+.basejob { border: 1px solid var(--border, #d5dece); border-radius: 10px; padding: 12px 14px; display: grid; gap: 6px; }
+.basejob p { margin: 0; }
+.basejob.running { border-color: #42683a; }
+.basejob.failed { border-color: #b4452f; }
+.basejob-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.basejob progress { width: 100%; height: 10px; accent-color: #42683a; }
+.basejob-error { color: #9a3a26; }
+.basejob .training-actions:empty { display: none; }
+.lookup-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-top: 12px; }
+.lookup-form label { flex: 1 1 280px; margin: 0; }
+.lookup-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.lookup-chips button { font-size: 0.82rem; padding: 4px 10px; border-radius: 999px; }
+.lookup-result { border: 1px dashed var(--border, #d5dece); border-radius: 10px; padding: 12px 14px; margin: 10px 0; display: grid; gap: 8px; }
+.lookup-result p, .lookup-result ul { margin: 0; }
+.bakeoff-start { border: 1px solid var(--border, #d5dece); border-radius: 10px; padding: 12px 14px; margin: 14px 0; display: grid; gap: 10px; }
+.bakeoff-start h3 { margin: 0; }
+.bakeoff-start fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.bakeoff-start fieldset label, .bakeoff-start .inline-choice { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+.bakeoff-start input[type="checkbox"], .bakeoff-start input[type="radio"] { width: auto; margin: 0; }
+.bakeoff-start input[type="number"] { width: 110px; }

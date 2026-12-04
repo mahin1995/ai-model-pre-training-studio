@@ -20,3 +20,8 @@ def database_url() -> str:
     user = quote(os.getenv("POSTGRES_USER", "studio"), safe="")
     name = quote(os.getenv("POSTGRES_DB", "pretraining_studio"), safe="")
     return f"postgresql://{user}:{quote(password, safe='')}@127.0.0.1:{int(os.getenv('POSTGRES_PORT', '55432'))}/{name}"
+
+
+def data_root() -> Path:
+    """Artifact root shared by the API and command-line tools."""
+    return Path(os.getenv("STUDIO_DATA_DIR", str(ROOT / "data"))).expanduser().resolve()

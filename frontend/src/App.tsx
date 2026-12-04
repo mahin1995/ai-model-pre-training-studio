@@ -43,6 +43,7 @@ import { ModelConfig } from "./components/ModelConfig";
 import { PreTraining } from "./components/PreTraining";
 import { Playground } from "./components/Playground";
 import { Evaluation } from "./components/Evaluation";
+import { FineTuning } from "./components/FineTuning";
 const nav: { name: string; icon: LucideIcon }[] = [
   { name: "Overview", icon: LayoutDashboard },
   { name: "Project Setup", icon: Settings2 },
@@ -425,7 +426,7 @@ export default function App() {
         </div>
         <div className="nav-label">BUILD YOUR MODEL</div>
         <nav aria-label="Main navigation">
-          {nav.map(({ name, icon: Icon }, index) => (
+          {nav.map(({ name, icon: Icon }) => (
             <button
               key={name}
               className={`nav-item ${page === name ? "active" : ""}`}
@@ -434,7 +435,6 @@ export default function App() {
             >
               <Icon size={18} />
               <span>{name}</span>
-              {index === 8 && <span className="nav-planned">Soon</span>}
               {page === name && <span className="active-dot" />}
             </button>
           ))}
@@ -615,6 +615,8 @@ export default function App() {
                                   ? "Run bounded smoke checks or train every selected block in an epoch-based pilot."
                                   : page === "Evaluation"
                                     ? "Compare saved checkpoints on fixed prompts and clearly scoped evaluation data."
+                                    : page === "Fine-tuning"
+                                      ? "Compare pretrained bases on your manual and review their answers before training."
                                     : page === "Playground"
                                       ? "Generate text completions with your saved model and frozen tokenizer."
                               : "One step at a time. This part of your model journey is coming next."}
@@ -1553,6 +1555,8 @@ export default function App() {
                 <PreTraining project={p} onSetup={() => navigate("Project Setup")} onConfig={() => navigate("Model Config")}/>
               ) : page === "Evaluation" ? (
                 <Evaluation project={p} onSetup={() => navigate("Project Setup")} onTraining={() => navigate("Pre-training")} onDirtyChange={setInferenceDirty}/>
+              ) : page === "Fine-tuning" ? (
+                <FineTuning/>
               ) : page === "Playground" ? (
                 <Playground project={p} onSetup={() => navigate("Project Setup")} onTraining={() => navigate("Pre-training")}/>
               ) : (

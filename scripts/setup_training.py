@@ -16,10 +16,17 @@ def main():
     parser.add_argument('--python', help='Optional compatible Python interpreter')
     parser.add_argument('--wheelhouse', help='Optional directory containing previously downloaded wheels')
     parser.add_argument('--offline', action='store_true', help='Install only from --wheelhouse and local pip cache')
+    parser.add_argument('--environment', default='.venv-training',
+                        help='Environment directory, relative to the repository root. Use a separate one, such as '
+                             '.venv-training-cu128, to keep checkpoints from the existing runtime loadable.')
+    parser.add_argument('--finetune', action='store_true',
+                        help='Also install the pinned LoRA fine-tuning packages (requirements-finetune.txt)')
     args = parser.parse_args()
     if args.offline and not args.wheelhouse:
         parser.error('--offline requires --wheelhouse')
-    environment = ROOT / '.venv-training'
+    environment = (ROOT / args.environment).resolve()
+    if not environment.is_relative_to(ROOT) or not environment.name.startswith('.venv-training'):
+        parser.error('--environment must be a .venv-training* directory inside the repository.')
     python = environment / 'bin/python'
     if not python.exists():
         candidates = [args.python] if args.python else [shutil.which(name) for name in ('python3.13', 'python3.12')]
@@ -42,6 +49,8 @@ def main():
         if wheels:
             torch_args[0] = str(wheels[0].resolve())
     requirements = ['-r', str(ROOT / 'backend/requirements-training.txt')] + cache
+    if args.finetune:
+        requirements[2:2] = ['-r', str(ROOT / 'backend/requirements-finetune.txt')]
     if args.offline:
         torch_args += ['--no-index']
         requirements += ['--no-index']
@@ -53,8 +62,10 @@ def main():
     installed = json.loads(subprocess.check_output(pip + ['list', '--format=json'], text=True))
     lock = ''.join(f"{package['name']}=={package['version']}\n" for package in installed if package['name'] != 'pip')
     (environment / 'installed-requirements.txt').write_text(lock)
-    (environment / 'studio-runtime.json').write_text(json.dumps({'profile': args.profile, 'torch': '2.11.0'}))
+    (environment / 'studio-runtime.json').write_text(json.dumps({'profile': args.profile, 'torch': '2.11.0', 'finetune': args.finetune}))
     print('Training environment ready. Run training-runtime checks in the Studio.')
+    if environment != ROOT / '.venv-training':
+        print(f'Select it by setting STUDIO_TRAINING_PYTHON={environment / "bin/python"} in .env and restarting the API.')
 
 
 if __name__ == '__main__':
