@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Play, Scale } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Play, Scale, Trash2, Upload } from "lucide-react";
 import type { BakeoffItem, BakeoffMetrics, BakeoffModel, BakeoffRun, BakeoffRunSummary, Review, ReviewClause, ReviewCorrect, ReviewSummary } from "../types/bakeoff";
 import { getBakeoff, listBakeoffs, meetsThreshold, saveReview, THRESHOLDS } from "../services/bakeoff";
 import type { BaseModel } from "../types/baseModels";
 import type { BakeoffJob, PromptSet } from "../types/baseModelJobs";
 import { listBaseModels } from "../services/baseModels";
-import { isActive, listPromptSets, startBakeoff } from "../services/baseModelJobs";
+import { deletePromptSet, isActive, listPromptSets, PROMPT_SET_EXAMPLE_URL, startBakeoff, uploadPromptSet } from "../services/baseModelJobs";
 import { JobList } from "./BaseModelJobs";
+import type { FinetuneRun } from "../types/finetune";
+import { listRuns } from "../services/finetune";
 
 const pct = (value: number | null | undefined) => (value === null || value === undefined ? "—" : `${Math.round(value * 100)}%`);
 const shortName = (repoId: string) => repoId.split("/").pop() ?? repoId;
@@ -85,50 +87,106 @@ export function Bakeoff({ jobs, runsVersion, modelsVersion, latestRun, onJobsCha
   </section>;
 }
 
+/** Upload a prompt-set JSON file, download an example, or delete the selected set. */
+function PromptSetTools({ selected, onSaved, onDeleted }: { selected?: PromptSet; onSaved: (file: string) => void; onDeleted: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  async function upload(file: File | undefined) {
+    if (!file) return;
+    setError(""); setMessage("");
+    if (file.size > 5 * 1024 * 1024) { setError("The file is larger than 5 MB."); return; }
+    setBusy(true);
+    try {
+      const saved = await uploadPromptSet(await file.text());
+      setMessage(`Saved ${saved.name} v${saved.version} · ${saved.items} questions (${saved.insufficient} should be refused).`
+        + (saved.unverifiedExcerpts ? ` ${saved.unverifiedExcerpts} excerpt(s) were not found word for word in the manuals; check that they were copied exactly.` : " Every excerpt was found in the manuals."));
+      onSaved(saved.file);
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not upload the prompt set."); }
+    finally { setBusy(false); }
+  }
+  async function remove() {
+    if (!selected || !window.confirm(`Delete prompt set ${selected.file}? Bake-off runs that used it keep their own copy.`)) return;
+    setBusy(true); setError(""); setMessage("");
+    try { await deletePromptSet(selected.file); setMessage(`Deleted ${selected.file}.`); onDeleted(); }
+    catch (e) { setError(e instanceof Error ? e.message : "Could not delete the prompt set."); }
+    finally { setBusy(false); }
+  }
+  return <div className="prompt-set-tools">
+    <div className="bakeoff-toolbar">
+      <label className={`secondary file-button${busy ? " disabled" : ""}`}><Upload size={14}/> {busy ? "Checking…" : "Upload prompt set"}
+        <input type="file" accept=".json,application/json" hidden disabled={busy} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }}/></label>
+      <a className="text-button" href={PROMPT_SET_EXAMPLE_URL} download="prompt-set-example.json"><Download size={14}/> Example file</a>
+      {selected && <button type="button" className="text-button" disabled={busy} onClick={() => void remove()}><Trash2 size={14}/> Delete {selected.file}</button>}
+    </div>
+    {error && <p className="basejob-error" role="alert">{error}</p>}
+    {message && <p className="dataset-caption" role="status">{message}</p>}
+    <details className="dataset-caption">
+      <summary>Prompt-set file format</summary>
+      <p>A JSON file with a <code>name</code> (lowercase letters, digits, hyphens) and a list of <code>items</code>. Each item has:</p>
+      <ul>
+        <li><code>question</code> in Bangla.</li>
+        <li><code>excerpt</code>: the manual text the model must answer from, copied exactly. <code>source</code>: its label, such as "OM-A 7.5.2".</li>
+        <li><code>kind</code>: <code>"answered"</code> (default) or <code>"insufficient"</code> when the excerpt does not contain the answer; the model should then refuse.</li>
+        <li>For answered questions: <code>clause</code> (for example "7.5.2") and the expected <code>answer</code>, or <code>facts</code>: text patterns the answer must contain.</li>
+      </ul>
+      <p>The prompts are built with the studio template. Each upload is saved as a new version and never overwrites an earlier one. Excerpts from sections reserved for the final test are refused.</p>
+    </details>
+  </div>;
+}
+
 /** Queue a bake-off: choose the prompt set and confirmed models, as a new run or added to the selected run. */
 function StartRun({ runs, selectedRun, jobs, modelsVersion, onStarted }: { runs: BakeoffRunSummary[]; selectedRun: string; jobs: BakeoffJob[]; modelsVersion: number; onStarted: () => void }) {
   const [sets, setSets] = useState<PromptSet[]>([]);
   const [models, setModels] = useState<BaseModel[]>([]);
   const [promptSet, setPromptSet] = useState("");
   const [chosen, setChosen] = useState<string[]>([]);
+  const [adapters, setAdapters] = useState<string[]>([]);
+  const [finetuned, setFinetuned] = useState<FinetuneRun[]>([]);
   const [maxNewTokens, setMaxNewTokens] = useState(384);
   const [target, setTarget] = useState<"new" | "add">("new");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [setsVersion, setSetsVersion] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     void Promise.all([listPromptSets(controller.signal), listBaseModels(controller.signal)]).then(([found, all]) => {
       const usable = found.filter((p) => !p.error);
       setSets(found);
-      setPromptSet((current) => current || usable[0]?.file || "");
+      setPromptSet((current) => (usable.some((p) => p.file === current) ? current : usable[0]?.file || ""));
       const confirmed = all.filter((m) => m.licenseStatus === "confirmed");
       setModels(confirmed);
       setChosen((current) => current.filter((id) => confirmed.some((m) => m.id === id)));
     }).catch((e: unknown) => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Could not load prompt sets."); });
+    void listRuns(controller.signal).then(setFinetuned).catch(() => undefined);
     return () => controller.abort();
-  }, [modelsVersion]);
+  }, [modelsVersion, setsVersion]);
+  const checkpoints = finetuned.flatMap((r) => r.checkpoints.filter((c) => c.validationLoss !== null).map((c) => ({ id: c.id, label: `${r.lineage.baseModel.repoId.split("/").pop()} + ${r.name} · step ${c.step}${c.best ? " (best)" : ""}` })));
   const existing = runs.find((r) => r.id === selectedRun);
   const chosenSet = sets.find((p) => p.file === promptSet);
   const mismatch = target === "add" && existing && (existing.maxNewTokens !== maxNewTokens || (chosenSet?.sha256 && existing.promptSet.sha256 !== chosenSet.sha256));
   const running = jobs.some(isActive);
   async function start() {
     setBusy(true); setError("");
-    try { await startBakeoff(promptSet, chosen, maxNewTokens, target === "add" ? selectedRun : undefined); onStarted(); }
+    try { await startBakeoff(promptSet, chosen, maxNewTokens, target === "add" ? selectedRun : undefined, adapters); onStarted(); }
     catch (e) { setError(e instanceof Error ? e.message : "Could not start the bake-off."); }
     finally { setBusy(false); }
   }
   return <div className="bakeoff-start" aria-label="Run a bake-off">
     <h3>Run a bake-off</h3>
     {error && <p className="error-banner" role="alert">{error}</p>}
-    {!sets.length ? <p className="dataset-caption">No prompt set found. Put a prompt set JSON file in the data/prompt-sets folder.</p>
+    {!sets.length ? <p className="dataset-caption">No prompt set yet. Upload one below.</p>
       : <label>Prompt set<select aria-label="Prompt set" value={promptSet} onChange={(e) => setPromptSet(e.target.value)}>{sets.map((p) => <option key={p.file} value={p.file} disabled={!!p.error}>{p.error ? `${p.file} (unreadable)` : `${p.name} v${p.version} · ${p.items} questions (${p.insufficient} should be refused)`}</option>)}</select></label>}
+    <PromptSetTools selected={chosenSet} onSaved={(file) => { setPromptSet(file); setSetsVersion((n) => n + 1); }}
+      onDeleted={() => { setPromptSet(""); setSetsVersion((n) => n + 1); }}/>
     {!models.length ? <p className="dataset-caption">No base model with a confirmed license yet. Import one above and confirm its license.</p>
       : <fieldset><legend className="dataset-caption">Models (license confirmed)</legend>{models.map((m) => <label key={m.id}><input type="checkbox" checked={chosen.includes(m.id)} onChange={(e) => setChosen(e.target.checked ? [...chosen, m.id] : chosen.filter((id) => id !== m.id))}/>{m.repoId}</label>)}</fieldset>}
+    {checkpoints.length > 0 && <fieldset><legend className="dataset-caption">Fine-tuned checkpoints (base + LoRA adapter, same prompts and decoding)</legend>{checkpoints.map((c) => <label key={c.id}><input type="checkbox" checked={adapters.includes(c.id)} onChange={(e) => setAdapters(e.target.checked ? [...adapters, c.id] : adapters.filter((id) => id !== c.id))}/>{c.label}</label>)}</fieldset>}
     <div className="bakeoff-toolbar">
       <label>Max new tokens<input type="number" min={32} max={2048} step={32} value={maxNewTokens} onChange={(e) => setMaxNewTokens(Number(e.target.value))}/></label>
       <label className="inline-choice"><input type="radio" name="bakeoff-target" checked={target === "new"} onChange={() => setTarget("new")}/>New run</label>
       {existing && <label className="inline-choice"><input type="radio" name="bakeoff-target" checked={target === "add"} onChange={() => setTarget("add")}/>Add to run {existing.id}</label>}
-      <button className="primary" disabled={busy || running || !promptSet || !chosen.length || maxNewTokens < 32 || maxNewTokens > 2048 || !!mismatch} onClick={() => void start()}><Play size={14}/> Start</button>
+      <button className="primary" disabled={busy || running || !promptSet || !(chosen.length + adapters.length) || maxNewTokens < 32 || maxNewTokens > 2048 || !!mismatch} onClick={() => void start()}><Play size={14}/> Start</button>
     </div>
     {mismatch && <p className="basejob-error">Run {existing?.id} used {existing?.promptSet.name} v{existing?.promptSet.version} with {existing?.maxNewTokens} tokens. Match those or start a new run.</p>}
     {running && <p className="dataset-caption">A bake-off is already queued or running.</p>}
@@ -144,6 +202,7 @@ function Comparison({ models, summary, items }: { models: BakeoffModel[]; summar
     <tbody>
       {AUTO_ROWS.map((row) => <tr key={row.key}><th>{row.label}</th><td>{row.threshold ?? ""}</td>
         {models.map((m) => { const value = m.metrics?.[row.key] as number | null | undefined; return <td key={m.repoId} className={cellClass(row.rule, value)}>{row.format ? row.format(value ?? null) : pct(value)}</td>; })}</tr>)}
+      <tr><th>General Bangla bits per character (forgetting check; compare with the base)</th><td></td>{models.map((m) => <td key={m.repoId}>{m.runtime?.generalBanglaBitsPerChar?.toFixed(3) ?? "—"}</td>)}</tr>
       <tr><th>Tokens per Bangla character (lower fits more text)</th><td></td>{models.map((m) => <td key={m.repoId}>{m.runtime?.tokensPerBanglaChar?.toFixed(2) ?? "—"}</td>)}</tr>
       <tr><th>Reviewed answers correct</th><td>≥ 90%</td>{models.map((m) => { const s = summary[m.repoId]; return <td key={m.repoId} className={cellClass("correctRate", s?.correctRate)}>{s?.reviewed ? `${pct(s.correctRate)} of ${s.reviewed}/${items}` : `not reviewed (0/${items})`}</td>; })}</tr>
       <tr><th>Unsupported citations (reviewed)</th><td>0</td>{models.map((m) => { const s = summary[m.repoId]; return <td key={m.repoId} className={s?.reviewed ? cellClass("unsupportedCitations", s.unsupportedCitations) : undefined}>{s?.reviewed ? s.unsupportedCitations : "—"}</td>; })}</tr>

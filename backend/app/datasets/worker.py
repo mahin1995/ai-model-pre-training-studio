@@ -18,6 +18,7 @@ from ..tokenizers.jobs import claim_preparation, execute_preparation, recover_pr
 from ..training.jobs import claim_smoke, execute_smoke, recover_smoke
 from ..inference.jobs import claim_inference, execute_inference, recover_inference
 from ..base_models import jobs as base_model_jobs
+from ..sft import finetune
 
 logger = logging.getLogger(__name__)
 WORKER_LOCK = 734120502
@@ -159,6 +160,7 @@ class DatasetWorker:
                         recover_smoke(conn, self.root)
                         recover_inference(conn, self.root)
                         base_model_jobs.recover_bakeoff(conn)
+                        finetune.recover(conn)
                         job = claim_job(conn, worker_id)
                         if job:
                             execute_job(conn, self.root, job, self.stopping)
@@ -177,6 +179,8 @@ class DatasetWorker:
                                         execute_inference(conn, self.root, inference, self.stopping)
                                     elif bake := base_model_jobs.claim_bakeoff(conn, worker_id):
                                         base_model_jobs.execute(conn, self.root, bake, self.stopping)
+                                    elif run := finetune.claim(conn, worker_id):
+                                        finetune.execute(conn, self.root, run, self.stopping)
                                     else:
                                         self.stopping.wait(0.5)
             except Exception:

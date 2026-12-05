@@ -43,12 +43,22 @@ A small open-weight instruction model already reads and writes Bangla and Englis
 **Status: code complete (2026-12-04).** What was built:
 
 - Migration `010_base_models.sql`, `backend/app/base_models/` (store, router, `verify_process`), `scripts/import_base_model.py`, and a **Base models** panel on the Model Config screen. The panel lists models, re-checks files and confirms licenses.
-- **Base models are workspace-level, not per project.** Each one is several GiB and this is a single-user workspace, so the cross-project test is replaced by checks at the point of use. Training runs that reference a base (Phase E) stay project-scoped.
+- **Base models are workspace-level, not per project.** Each one is several GiB and this is a single-user workspace, so the cross-project test is replaced by checks at the point of use. Fine-tuning runs (Phase E) are workspace-level too, and a base cannot be deleted while a run uses it.
 - **The import accepts safetensors weights and tokenizer/config files only.** Pickle weights, remote code, links, folders and unsupported architectures are rejected. Imports must be pinned to a full commit hash.
 - **Downloads use HTTPS with byte-range resume.** The library downloader stalled (Xet) and could not resume. Each file is checked against the hash Hugging Face publishes for it, and `--from-directory` accepts files downloaded elsewhere.
 - **The load check runs offline in the training runtime**, in bf16 on CUDA when available, and includes a short generation.
 - **Tests:** 25 store/API tests, 3 training-runtime tests on a tiny local model, and 3 frontend service tests.
-- **Gated models (Gemma, Llama) are out of scope for now:** importing them needs a Hugging Face token.
+- **Gated models (Gemma, Llama) are supported with an optional token (2026-12-05).**
+  - Put a Hugging Face read token in `.env` as `HF_TOKEN`; the page shows which account it belongs to.
+  - The token goes only to huggingface.co, and httpx drops it when a download redirects to the file CDN. It is never written to the database, logs or packages.
+  - Look-up checks access per model. Without a token, or before the license is accepted on the model page, it explains what to do instead of failing mid-download.
+- **Browse Hugging Face on the page:** a live search of text-generation models with filters for size, sort order and the Bengali tag. Each result shows parameters, architecture, license and whether it can be imported.
+- **Suggestions,** all checked to fit LoRA in bf16:
+
+  | Access | Models |
+  | --- | --- |
+  | Public | Qwen3-0.6B, Qwen2.5-0.5B-Instruct, Qwen2.5-1.5B-Instruct, Qwen3-1.7B |
+  | Gated | google/gemma-3-1b-it, meta-llama/Llama-3.2-1B-Instruct, google/gemma-2-2b-it (4.9 GiB) |
 - **Everything runs from the Fine-tuning page (2026-12-04), with no terminal needed.**
   - **Import:** look up a model to see its latest commit, license, size and supported status, then import that commit. Jobs live in `base_model_jobs` (migration `011`), and downloads run on their own worker so they never block GPU jobs.
   - **Progress:** the page shows the file, MiB done, speed and time left.
@@ -170,6 +180,61 @@ A small open-weight instruction model already reads and writes Bangla and Englis
 
 **Exit:** A fixture run with a tiny public-licensed model on CPU in CI-style tests. A real bounded run on the 3060 then completes, resumes after cancellation, and reloads in a fresh process with matching logits within tolerance.
 
+**Status: code complete; the run on a real base waits for a re-import (2026-12-05).** What was built:
+
+- **A dedicated workspace-level module, not `training/jobs.py`.** Smoke jobs are project-scoped and tied to the scratch tokenizer, sequences and a 1 GiB limit. The module follows the same patterns:
+  - queue claims with `SKIP LOCKED`, heartbeats and a 120-second lease;
+  - cancellation, staging-then-rename and hashed publication.
+- **Where the code lives:**
+  - Migration `013_finetune_runs.sql`: `finetune_runs` and `finetune_checkpoints`; only one run can be queued or running.
+  - `backend/app/sft/finetune.py`: the executor; the API process never imports Torch.
+  - `train_process.py` and `reload_process.py`: run in the CUDA runtime.
+  - `finetune_router.py`: `/api/finetune`.
+  - **LoRA fine-tuning** section on the Fine-tuning page.
+  - Runs wait in the GPU worker queue, behind dataset, training, inference and bake-off jobs, and block that queue while they run.
+- **Training:**
+  - bf16 base with PEFT LoRA on all linear layers except the output head; gradient checkpointing.
+  - AdamW with warmup and cosine decay, gradient clipping at 1.0.
+  - Examples are encoded with `chat_format.encode`, the same code as the token preview. Over-long examples fail the run instead of being cut.
+  - Loss covers answer tokens only and is weighted by token over the whole effective batch. A test checks it against a manual cross-entropy.
+  - Defaults: rank 16, alpha 32, dropout 0.05, learning rate 2e-4, warmup 4%, micro-batch 2, effective batch 16, 1,536 tokens, 3 epochs. The API enforces the ranges.
+  - Bases above 5.5 GiB of weights (about 2.5B parameters) are refused, because QLoRA (`bitsandbytes`) is not installed.
+- **Validation and checkpoints:**
+  - Every N steps, at each epoch end and at the last step, the run measures validation loss and greedy sample answers on a few validation prompts, then saves a checkpoint.
+  - A checkpoint holds the adapter, optimizer, scheduler and RNG state, plus probe logits for the reload check. Each file is SHA-256 hashed when published.
+  - Kept checkpoints: the latest two and the best. The best is chosen by validation loss only, so the test split is never read.
+- **Lineage:**
+  - base repo, revision and a hash of all file hashes;
+  - dataset version and split hashes;
+  - template version and system-prompt hash;
+  - starting adapter and its hash;
+  - a configuration hash.
+  - It is fixed when the run is created and written to `run.json`.
+- **Stop and resume:**
+  - **Stop** asks the child to finish the current step and save a checkpoint (up to 5 minutes, then it is killed).
+  - **Resume** re-verifies that checkpoint's hashes and continues from it, with the same data order, RNG state, optimizer and scheduler.
+  - After a crash or server restart the lease expires and Resume works the same way.
+  - A new run can start from any validated checkpoint trained on the same base with the same LoRA rank.
+- **Reload check:** at the end, the best checkpoint is loaded in a fresh process and its logits are compared with those recorded during training. The tolerance is 2% of the logit scale, because bf16 recomputation differs by rounding steps. The predicted tokens must match. If the check fails, the run fails.
+- **Verification so far:**
+  - **CPU fixture**, a tiny random Qwen2 model (`backend/training_tests/test_sft_lora.py`, 5 tests):
+    - the run trains and the loss falls;
+    - the checkpoint layout is correct;
+    - resuming from step 2 gives the same final adapter as an uninterrupted run;
+    - a stop request is honoured;
+    - the fresh-process reload passes;
+    - the loss is token-weighted.
+  - **RTX 3060, random weights with Qwen3-0.6B's real 28-layer architecture:**
+    - 8 steps in 7 s at a peak of 1.07 GiB, and the loss fell from 5.18 to 3.26;
+    - a run stopped mid-way and resumed gave a byte-identical final adapter;
+    - the reload difference was 0.031 against a tolerance of 0.083.
+  - **End to end through the API and the real worker on a throwaway database:** the run completed, older checkpoints were pruned and the reload passed. The UI screenshot was checked.
+  - **Tests:** 10 executor and API tests (`backend/tests/test_finetune_api.py`) and 4 frontend service tests.
+- **Still needed for the exit:**
+  - Re-import a real base. Qwen3-0.6B's weights were deleted earlier; the main candidate is Qwen3-1.7B.
+  - Publish a reviewed dataset version.
+  - Run a bounded real fine-tune from the page, stop it once, resume it, and confirm the reload check passes.
+
 ## Phase F — Inference, evaluation and release
 
 1. Inference and Playground load base + adapter, apply the frozen chat template, and run on the GPU when available with CPU fallback. Training still shares the single worker, so Playground waits while a run is active. Accept that for the pilot and track worker lanes as follow-up work.
@@ -178,6 +243,56 @@ A small open-weight instruction model already reads and writes Bangla and Englis
 4. The release package contains the adapter, a base-model reference (repo, revision, hashes, license), the tokenizer and chat template, the dataset version, evaluation reports and known limitations. A merged full-weight export is optional and is checked against the adapter path.
 
 **Exit:** The package restores in a clean workspace and reproduces the recorded sample outputs. The final report states whether fine-tuning beat the zero-shot baseline and by how much.
+
+**Status: code complete; waits for a real fine-tuned adapter (2026-12-05).** Everything runs from the Fine-tuning page, in the **Evaluate and release** section and the bake-off form. What was built:
+
+- **Where the code lives:**
+  - Migration `014_evaluation_release.sql`: new GPU job kinds `ask`, `release` and `release-verify`, plus tables `final_tests` and `releases`.
+  - `backend/app/sft/evaluation.py`, `release.py` and `evaluation_router.py`.
+  - The bake-off runner now takes candidates.
+- **Fine-tuned checkpoints join bake-offs:**
+  - A checkpoint is its base plus the LoRA adapter, under the key `<repo>+lora-<run>-s<step>`.
+  - It gets the same prompts, chat template, greedy decoding, automatic screens and human review screen as the zero-shot base.
+  - The adapter's hashes are re-checked before loading.
+- **Forgetting check:** every candidate is also scored in bits per character on `general_bangla_v1.txt`. That file has ten original general-Bangla passages on everyday topics, unrelated to the manuals, and is tracked in git. A rise against the base means the adapter forgot general Bangla.
+- **Comparison:** for a candidate in a run, each measure is shown for the base and the adapter, with the change and whether it improved.
+  - The verdict uses reviewed correctness when answers have been reviewed, and otherwise the automatic all-facts screen (and says so).
+- **Ask a model:** one excerpt and question, put to a base or a checkpoint, using the frozen template. It runs in the GPU queue, so it waits behind training.
+- **Final test:**
+  - Opening it freezes the candidates (the base plus chosen checkpoints), the pass thresholds, decoding and the prompt-set hash, with the opener's name.
+  - It then runs the published test split once, as a bake-off run that can be reviewed.
+  - Answers are screened against the reviewed reference answers: word recall and every reference clause cited.
+  - A second opening for the same dataset version is refused. Retrying a failed job reuses the frozen protocol.
+- **Release package:** `release.zip` plus an unpacked copy, holding:
+  - `adapter/`;
+  - `tokenizer/`: the base tokenizer, configuration and chat template, without weights;
+  - `base-model.json`: repo, revision, SHA-256 of every file, license and its confirmation;
+  - `dataset.json`, `training.json` and `metrics.jsonl`;
+  - the evaluation reports with `REPORT.md` (base versus fine-tuned, per measure, with a verdict);
+  - `samples.json`: five recorded greedy answers on validation prompts;
+  - a model card with the known limitations, and `manifest.json` with SHA-256 for every file.
+- **Restore check:**
+  - Unzip into an empty folder and refuse unsafe paths.
+  - Re-check every hash and find the imported base by revision and file hashes.
+  - Assemble the model from the package tokenizer plus the base weights.
+  - Regenerate the recorded samples, which must match exactly.
+  - A tampered zip or changed output fails the check.
+- **Not done:** an optional merged full-weight export; separate worker lanes, so Ask still waits while training runs.
+- **Tests:**
+  - 7 API tests (`test_evaluation_release.py`).
+  - A training-runtime test showing the real generator applies the adapter reproducibly and measures general text.
+  - 3 frontend service tests.
+- **End-to-end check on the RTX 3060** through the real server and worker, on a throwaway database with a tiny random model. Every step completed:
+  - train;
+  - bake-off with base and adapter;
+  - comparison and Ask;
+  - final test (a second opening was refused);
+  - release build;
+  - restore check (2 of 2 samples reproduced).
+- **Still needed for the exit:**
+  - Run this flow with a real base and a real fine-tuned adapter.
+  - Review the answers.
+  - Record in the final report whether fine-tuning beat the zero-shot baseline.
 
 ## Delivery order
 

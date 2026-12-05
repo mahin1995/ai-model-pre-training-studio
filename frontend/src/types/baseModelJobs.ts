@@ -11,7 +11,15 @@ export interface ModelLookup {
   lastModified: string | null;
   supported: boolean;
   problems: string[];
+  access?: "public" | "granted" | "needs-token" | "needs-approval";
 }
+
+export interface HuggingFaceAccount { tokenConfigured: boolean; user: string | null; error?: string }
+export interface ModelSearchResult {
+  repoId: string; downloads: number | null; likes: number | null; gated: boolean; parameters: number | null;
+  license: string | null; modelType: string | null; lastModified: string | null; supported: boolean; problems: string[];
+}
+export type SearchSort = "downloads" | "likes" | "trending" | "recent";
 
 export interface PromptSet {
   file: string;
@@ -28,7 +36,7 @@ export type JobStatus = "queued" | "running" | "completed" | "failed" | "cancell
 
 export interface JobProgress {
   stage?: "starting" | "downloading" | "waiting" | "verifying" | "hashing" | "load-check" | "registering"
-    | "generating" | "scoring" | "done";
+    | "generating" | "scoring" | "samples" | "packaging" | "done";
   file?: string;
   doneBytes?: number;
   totalBytes?: number;
@@ -43,7 +51,9 @@ export interface JobProgress {
 }
 
 export interface ImportJobRequest { repoId: string; revision: string }
-export interface BakeoffJobRequest { promptSet: string; modelIds: string[]; maxNewTokens: number; runId: string | null }
+export interface BakeoffJobRequest { promptSet: string; modelIds: string[]; adapterIds?: string[]; maxNewTokens: number; runId: string | null; finalTestId?: string }
+export interface AskJobRequest { baseModelId: string | null; checkpointId: string | null; sourceLabel: string; excerpt: string; question: string; maxNewTokens: number }
+export interface AskResult { model: string; output: string; outputTokens: number; hitLimit: boolean; endedWithEos: boolean | null; seconds: number; device: string | null }
 
 interface JobBase {
   id: string;
@@ -62,4 +72,8 @@ export interface BakeoffJob extends JobBase {
   request: BakeoffJobRequest;
   result: { runId: string; models: { repoId: string; error: string | null }[]; skipped: string[] } | null;
 }
-export type BaseModelJob = ImportJob | BakeoffJob;
+export interface AskJob extends JobBase { kind: "ask"; request: AskJobRequest; result: AskResult | null }
+export interface ReleaseBuildJob extends JobBase { kind: "release"; request: { releaseId: string }; result: Record<string, unknown> | null }
+export interface ReleaseVerifyJob extends JobBase { kind: "release-verify"; request: { releaseId: string }; result: Record<string, unknown> | null }
+export type ReleaseJob = ReleaseBuildJob | ReleaseVerifyJob;
+export type BaseModelJob = ImportJob | BakeoffJob | AskJob | ReleaseJob;

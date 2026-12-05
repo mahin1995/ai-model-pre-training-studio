@@ -19,10 +19,12 @@ from psycopg.types.json import Jsonb
 from ..datasets.storage import DatasetError
 from ..training.runtime import finetune_python
 from . import bakeoff, importer, store
+from ..sft import evaluation, release
 
 logger = logging.getLogger(__name__)
 IMPORT_LOCK = 734120503
 LEASE = '120 seconds'
+GPU_KINDS = ['bakeoff', 'ask', 'release', 'release-verify']  # Run in the main worker queue, one at a time.
 
 
 class Interrupted(Exception):
@@ -54,11 +56,16 @@ def check_import(conn, repo_id: str, revision: str):
 
 
 def check_bakeoff(conn, root: Path, request: dict):
+    if request.get('finalTestId'):  # A retry of the frozen final test.
+        if not conn.execute('SELECT 1 FROM final_tests WHERE id=%s', (request['finalTestId'],)).fetchone():
+            raise DatasetError('Final test not found.')
+        return
     bakeoff.prompt_set_path(root, request['promptSet'])
     for model_id in request['modelIds']:
         row = store.find(conn, model_id)
         if row['license_status'] != 'confirmed':
             raise DatasetError(f"Confirm the license of {row['repo_id']} before using it in a bake-off.")
+    bakeoff.resolve_candidates(conn, root, request['modelIds'], request.get('adapterIds', []))
     if run_id := request.get('runId'):
         if not bakeoff.RUN.fullmatch(run_id) or not (bakeoff.runs_folder(root) / run_id / 'report.json').is_file():
             raise DatasetError('Bake-off run not found.')
@@ -86,15 +93,24 @@ def retry(conn, root: Path, job_id) -> dict:
     request = row['request']
     if row['kind'] == 'import':
         check_import(conn, request['repoId'], request['revision'])
-    else:
+    elif row['kind'] == 'bakeoff':
         check_bakeoff(conn, root, request)
+    elif row['kind'] == 'ask':
+        evaluation.check_ask(conn, root, request)
+    else:
+        release = conn.execute('SELECT * FROM releases WHERE id=%s', (request['releaseId'],)).fetchone()
+        if not release:
+            raise DatasetError('The release was deleted.')
+        if row['kind'] == 'release':
+            conn.execute("UPDATE releases SET status='building', error=NULL WHERE id=%s", (release['id'],))
     return enqueue(conn, row['kind'], request)
 
 
-def claim(conn, kind: str, worker_id):
+def claim(conn, kind, worker_id):
+    kinds = [kind] if isinstance(kind, str) else list(kind)
     with conn.transaction():
-        row = conn.execute("""SELECT * FROM base_model_jobs WHERE kind=%s AND status='queued'
-            ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1""", (kind,)).fetchone()
+        row = conn.execute("""SELECT * FROM base_model_jobs WHERE kind = ANY(%s) AND status='queued'
+            ORDER BY created_at, id FOR UPDATE SKIP LOCKED LIMIT 1""", (kinds,)).fetchone()
         if row:
             row = conn.execute("""UPDATE base_model_jobs SET status='running', worker_id=%s, started_at=now(),
                 heartbeat_at=now(), progress=%s WHERE id=%s RETURNING *""",
@@ -102,11 +118,17 @@ def claim(conn, kind: str, worker_id):
         return row
 
 
-def recover(conn, kind: str):
+def recover(conn, kind):
     """Fail jobs whose worker stopped heartbeating. Partial downloads stay, so Retry resumes them."""
-    conn.execute(f"""UPDATE base_model_jobs SET status='failed', finished_at=now(),
+    kinds = [kind] if isinstance(kind, str) else list(kind)
+    failed = conn.execute(f"""UPDATE base_model_jobs SET status='failed', finished_at=now(),
         error='The job was interrupted (server stopped or restarted). Retry to continue.'
-        WHERE kind=%s AND status='running' AND (heartbeat_at IS NULL OR heartbeat_at < now() - interval '{LEASE}')""", (kind,))
+        WHERE kind = ANY(%s) AND status='running' AND (heartbeat_at IS NULL OR heartbeat_at < now() - interval '{LEASE}')
+        RETURNING kind, request""", (kinds,)).fetchall()
+    for job in failed:
+        if job['kind'] == 'release':
+            conn.execute("UPDATE releases SET status='failed', error='The build was interrupted. Retry it.' WHERE id=%s",
+                         (job['request']['releaseId'],))
 
 
 class Reporter:
@@ -144,9 +166,18 @@ def execute(conn, root: Path, job: dict, stopping: threading.Event, python: Path
         if job['kind'] == 'import':
             row = importer.run_import(conn, root, request['repoId'], request['revision'], python, report, **options)
             result = store.public(row)
-        else:
+        elif job['kind'] == 'bakeoff' and request.get('finalTestId'):
+            result = evaluation.run_final_test(conn, root, request, python, report, options.get('generator'))
+        elif job['kind'] == 'bakeoff':
             result = bakeoff.run_bakeoff(conn, root, request['promptSet'], request['modelIds'], request['maxNewTokens'],
-                                         python, report, run_id=request.get('runId'), **options)
+                                         python, report, run_id=request.get('runId'),
+                                         adapter_ids=request.get('adapterIds', []), **options)
+        elif job['kind'] == 'ask':
+            result = evaluation.ask(conn, root, job['id'], request, python, report, options.get('generator'))
+        elif job['kind'] == 'release':
+            result = release.build(conn, root, request['releaseId'], python, report, options.get('generator'))
+        else:
+            result = release.verify(conn, root, request['releaseId'], python, report, options.get('generator'))
         conn.execute("""UPDATE base_model_jobs SET status='completed', result=%s, progress=%s, heartbeat_at=now(),
             finished_at=now() WHERE id=%s""", (Jsonb(result), Jsonb({'stage': 'done'}), job['id']))
     except importer.Cancelled:
@@ -169,11 +200,12 @@ def execute(conn, root: Path, job: dict, stopping: threading.Event, python: Path
 
 
 def claim_bakeoff(conn, worker_id):
-    return claim(conn, 'bakeoff', worker_id)
+    """Claims every GPU job kind started from the Fine-tuning page (bake-offs, asks, releases)."""
+    return claim(conn, GPU_KINDS, worker_id)
 
 
 def recover_bakeoff(conn, root=None):
-    recover(conn, 'bakeoff')
+    recover(conn, GPU_KINDS)
 
 
 class ImportWorker:

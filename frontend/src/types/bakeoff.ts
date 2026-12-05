@@ -35,7 +35,9 @@ export interface BakeoffModel {
   id?: string;
   error?: string | null;
   metrics?: BakeoffMetrics;
-  runtime?: { deviceName: string; parameters: number; tokensPerSecond: number | null; tokensPerBanglaChar: number | null; peakCudaBytes: number | null };
+  runtime?: { deviceName: string; parameters: number; tokensPerSecond: number | null; tokensPerBanglaChar: number | null; peakCudaBytes: number | null; generalBanglaBitsPerChar?: number | null };
+  baseRepoId?: string;
+  adapter?: { runId: string; runName: string; step: number; checkpointId: string; validationLoss: number | null };
   review?: ReviewSummary | null;
 }
 

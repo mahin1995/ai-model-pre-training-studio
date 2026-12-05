@@ -4,7 +4,12 @@ Usage: python -m app.base_models.generate_process <request.json>
 The request names a verified model directory, chat messages per item and decoding
 settings. Outputs are appended to <run>/outputs.jsonl as they finish; a summary
 is written to <run>/summary.json. Nothing is downloaded.
+
+With adapterDirectory, a LoRA adapter (Step 15 Phase E) is applied to the base.
+With regressionPassages, the summary also reports bits per character on general
+Bangla text, so fine-tuned adapters can be checked for forgetting.
 """
+import math
 import importlib.metadata
 import json
 from pathlib import Path
@@ -30,6 +35,9 @@ def main(request_path):
     started = time.monotonic()
     model = AutoModelForCausalLM.from_pretrained(directory, local_files_only=True, trust_remote_code=False,
                                                  dtype=torch.bfloat16, use_safetensors=True).to(device)
+    if request.get('adapterDirectory'):
+        from peft import PeftModel
+        model = PeftModel.from_pretrained(model, request['adapterDirectory'], is_trainable=False).to(device)
     model.eval()
     load_seconds = time.monotonic() - started
     stop = tokenizer.eos_token_id
@@ -71,7 +79,21 @@ def main(request_path):
         characters = sum(len(t) for t in texts)
         return round(sum(len(tokenizer(t, add_special_tokens=False)['input_ids']) for t in texts) / characters, 4) if characters else None
 
-    summary = {'device': device, 'deviceName': torch.cuda.get_device_name(0) if device == 'cuda' else 'CPU',
+    regression = None
+    if passages := request.get('regressionPassages'):
+        nats = characters = 0.0
+        for passage in passages:
+            ids = tokenizer(passage, return_tensors='pt', add_special_tokens=False)['input_ids'].to(device)
+            if ids.shape[1] < 2:
+                continue
+            with torch.no_grad():
+                loss = model(input_ids=ids, labels=ids).loss.float().item()
+            nats += loss * (ids.shape[1] - 1)
+            # Characters predicted: everything after the first token.
+            characters += len(passage) - len(tokenizer.decode(ids[0, :1]))
+        regression = round(nats / math.log(2) / characters, 4) if characters else None
+
+    summary = {'device': device, 'generalBanglaBitsPerChar': regression, 'deviceName': torch.cuda.get_device_name(0) if device == 'cuda' else 'CPU',
                'parameters': sum(p.numel() for p in model.parameters()), 'loadSeconds': round(load_seconds, 2),
                'generationSeconds': round(total_seconds, 2), 'generatedTokens': total_tokens,
                'tokensPerSecond': round(total_tokens / total_seconds, 1) if total_seconds else None,

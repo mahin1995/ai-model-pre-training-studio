@@ -24,10 +24,90 @@ class Cancelled(Exception):
     pass
 
 
+def hf_token() -> str | None:
+    """Optional read token from HF_TOKEN in .env. Sent only to huggingface.co; never stored or logged."""
+    return (os.getenv('HF_TOKEN') or '').strip() or None
+
+
 def _api():
     os.environ.setdefault('HF_HUB_DISABLE_TELEMETRY', '1')
     from huggingface_hub import HfApi
-    return HfApi()
+    return HfApi(token=hf_token() or False)  # False: never fall back to a token cached elsewhere on this machine.
+
+
+NEEDS_TOKEN = ('This model is gated. Add a Hugging Face read token as HF_TOKEN in the .env file, restart the server, '
+               'and accept the license on the model page.')
+
+
+def needs_approval(repo_id: str) -> str:
+    return (f'Your Hugging Face account has no access to this gated model yet. Open https://huggingface.co/{repo_id} '
+            'while signed in, accept the license, wait for approval, then look it up again.')
+
+
+def access_problem(repo_id: str, info) -> str | None:
+    """None if the files can be downloaded; otherwise what the user must do first."""
+    if not info.gated:
+        return None
+    if not hf_token():
+        return NEEDS_TOKEN
+    from huggingface_hub.utils import GatedRepoError, HfHubHTTPError, RepositoryNotFoundError
+    try:
+        _api().auth_check(repo_id)
+    except (GatedRepoError, RepositoryNotFoundError):
+        return needs_approval(repo_id)
+    except (HfHubHTTPError, OSError) as exc:
+        if getattr(getattr(exc, 'response', None), 'status_code', None) == 401:
+            return 'Hugging Face rejected HF_TOKEN. Create a new read token and update .env.'
+        return f'Could not check access on Hugging Face ({type(exc).__name__}). Retry.'
+    return None
+
+
+def account() -> dict:
+    """Whether a token is configured and which account it belongs to (name only)."""
+    if not hf_token():
+        return {'tokenConfigured': False, 'user': None}
+    try:
+        return {'tokenConfigured': True, 'user': _api().whoami().get('name')}
+    except Exception as exc:  # noqa: BLE001 - the token value must never reach a message.
+        status = getattr(getattr(exc, 'response', None), 'status_code', None)
+        return {'tokenConfigured': True, 'user': None,
+                'error': 'Hugging Face rejected HF_TOKEN. Create a new read token and update .env.' if status == 401
+                else 'Could not reach Hugging Face to check the token.'}
+
+
+SORTS = {'downloads': 'downloads', 'likes': 'likes', 'trending': 'trending_score', 'recent': 'last_modified'}
+
+
+def search(query: str, max_parameters: str | None, sort: str, bangla: bool, limit: int) -> list[dict]:
+    """Text-generation models on Hugging Face, with what an import would need to know."""
+    from huggingface_hub.utils import HfHubHTTPError
+    options = {'pipeline_tag': 'text-generation', 'sort': SORTS[sort], 'limit': limit,
+               'expand': ['safetensors', 'gated', 'downloads', 'likes', 'cardData', 'config', 'lastModified']}
+    if query:
+        options['search'] = query
+    if max_parameters:
+        options['num_parameters'] = f'max:{max_parameters}'
+    if bangla:
+        options['filter'] = 'bn'
+    try:
+        models = list(_api().list_models(**options))
+    except (HfHubHTTPError, OSError) as exc:
+        raise DatasetError(f'Could not reach Hugging Face ({type(exc).__name__}). Check the internet connection and retry.') from None
+    found = []
+    for m in models:
+        card = m.card_data.to_dict() if m.card_data else {}
+        model_type = (m.config or {}).get('model_type')
+        parameters = m.safetensors.total if m.safetensors else None
+        problems = []
+        if model_type not in store.SUPPORTED_TYPES:
+            problems.append(f'Architecture {model_type!r} is not supported.' if model_type else 'Unknown architecture.')
+        if parameters is None:
+            problems.append('No safetensors weights.')
+        found.append({'repoId': m.id, 'downloads': m.downloads, 'likes': m.likes, 'gated': bool(m.gated),
+                      'parameters': parameters, 'license': card.get('license'), 'modelType': model_type,
+                      'lastModified': m.last_modified.isoformat() if m.last_modified else None,
+                      'supported': not problems, 'problems': problems})
+    return found
 
 
 def license_of(info) -> dict:
@@ -54,7 +134,7 @@ def model_info(repo_id: str, revision: str | None = None):
     except RevisionNotFoundError:
         raise DatasetError('That commit does not exist in the repository.') from None
     except GatedRepoError:
-        raise DatasetError('This model is gated and needs a Hugging Face account; gated models are not supported yet.') from None
+        raise DatasetError(needs_approval(repo_id) if hf_token() else NEEDS_TOKEN) from None
     except RepositoryNotFoundError:
         raise DatasetError('No public model with that ID was found on Hugging Face.') from None
     except (HfHubHTTPError, OSError) as exc:
@@ -67,8 +147,9 @@ def lookup(repo_id: str) -> dict:
     files = wanted_files(info)
     config = info.config or {}
     problems = []
-    if info.gated:
-        problems.append('Gated: needs a Hugging Face account, which is not supported yet.')
+    access = access_problem(repo_id, info)
+    if access:
+        problems.append(access)
     if config.get('model_type') not in store.SUPPORTED_TYPES:
         problems.append(f"Architecture {config.get('model_type')!r} is not supported by the pinned runtime.")
     if not any(f.rfilename.endswith('.safetensors') for f in files):
@@ -79,6 +160,7 @@ def lookup(repo_id: str) -> dict:
     return {'repoId': repo_id, 'revision': info.sha, 'license': license_of(info), 'modelType': config.get('model_type'),
             'parameters': parameters, 'downloadBytes': sum(file_size(f) for f in files), 'files': len(files),
             'lastModified': info.last_modified.isoformat() if info.last_modified else None,
+            'access': 'public' if not info.gated else 'granted' if not access else 'needs-token' if 'HF_TOKEN' in access else 'needs-approval',
             'supported': not problems, 'problems': problems}
 
 
@@ -109,6 +191,10 @@ def fetch(url: str, part: Path, size: int, on_bytes):
     if start == size:
         return
     headers = {'Range': f'bytes={start}-'} if start else {}
+    if (token := hf_token()) and url.startswith('https://huggingface.co/'):
+        # httpx drops Authorization when a redirect leaves huggingface.co, so the CDN never sees the token.
+        headers['Authorization'] = f'Bearer {token}'
+
     with httpx.stream('GET', url, headers=headers, follow_redirects=True, timeout=httpx.Timeout(30, read=90)) as response:
         if response.status_code == 200 and start:
             start = 0  # Server ignored the range: restart this file.
@@ -216,8 +302,8 @@ def run_import(conn, root: Path, repo_id: str, revision: str, python: Path, repo
     info = info or model_info(repo_id, revision)
     if info.sha != revision:
         raise DatasetError('Hugging Face resolved a different commit than requested.')
-    if info.gated:
-        raise DatasetError('This model is gated; gated models are not supported yet.')
+    if problem := access_problem(repo_id, info):
+        raise DatasetError(problem)
     staging = staging_folder(root, repo_id, revision)
     staging.mkdir(parents=True, exist_ok=True)
     lock = (staging.parent / f'{staging.name}.lock').open('w')

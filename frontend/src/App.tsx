@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
+  Boxes,
   Check,
   ChevronDown,
   ChevronRight,
+  ClipboardCheck,
   Circle,
   Cpu,
   Database,
@@ -14,6 +16,7 @@ import {
   LayoutDashboard,
   ListChecks,
   Menu,
+  PackageCheck,
   MessageSquare,
   PanelLeftClose,
   Plus,
@@ -41,21 +44,49 @@ import { Datasets } from "./components/Datasets";
 import { Tokenizer } from "./components/Tokenizer";
 import { ModelConfig } from "./components/ModelConfig";
 import { PreTraining } from "./components/PreTraining";
-import { Playground } from "./components/Playground";
-import { Evaluation } from "./components/Evaluation";
+import { TestModel } from "./components/TestModel";
 import { FineTuning } from "./components/FineTuning";
-const nav: { name: string; icon: LucideIcon }[] = [
-  { name: "Overview", icon: LayoutDashboard },
-  { name: "Project Setup", icon: Settings2 },
-  { name: "Environment", icon: Terminal },
-  { name: "Datasets", icon: Database },
-  { name: "Tokenizer", icon: ListChecks },
-  { name: "Model Config", icon: Cpu },
-  { name: "Pre-training", icon: FlaskConical },
-  { name: "Evaluation", icon: Gauge },
-  { name: "Fine-tuning", icon: Sparkles },
-  { name: "Playground", icon: MessageSquare },
-];
+import {
+  FINETUNE_PAGES,
+  LAST_FINETUNE_KEY,
+  NAV_GROUPS,
+  findItem,
+  groupOf,
+  isFinetunePage,
+  pageFromHash as pageFor,
+  routeFor,
+  type GroupId,
+} from "./features/navigation";
+const icons: Record<string, LucideIcon> = {
+  Overview: LayoutDashboard,
+  "Project Setup": Settings2,
+  Environment: Terminal,
+  Datasets: Database,
+  Tokenizer: ListChecks,
+  "Model Config": Cpu,
+  "Pre-training": FlaskConical,
+  "Test model": MessageSquare,
+  "Base models": Boxes,
+  "Zero-shot test": Gauge,
+  "Q&A dataset": ClipboardCheck,
+  "LoRA training": Sparkles,
+  "Evaluate & release": PackageCheck,
+};
+const headings: Record<string, string> = {
+  Environment: "Verify your Python environment and inspect the resources on your backend host. Pre-training and fine-tuning both use it.",
+  Datasets: "Build a clean, reproducible text dataset, one small sample at a time.",
+  Tokenizer: "Train a vocabulary on reviewed text, inspect tokens and prepare training sequences.",
+  "Model Config": "Configure a tiny model using your saved tokenizer and training sequences.",
+  "Pre-training": "Run bounded smoke checks or train every selected block in an epoch-based pilot.",
+  "Test model": "Ask your pre-trained model anything, or score saved checkpoints on fixed prompts and held-out text.",
+  "Base models": "Import a small open-weight model that already reads Bangla, pinned to an exact commit.",
+  "Zero-shot test": "Ask imported bases questions from your manual before training anything.",
+  "Q&A dataset": "Review drafted questions and answers, then publish a frozen dataset version.",
+  "LoRA training": "Train a small adapter on your reviewed Q&A dataset.",
+  "Evaluate & release": "Compare checkpoints, open the final test once, and package a release.",
+};
+const groupTitle = (page: string) => NAV_GROUPS.find((g) => g.id === groupOf(page))!.title;
+const pageFromHash = () => pageFor(window.location.hash, window.localStorage.getItem(LAST_FINETUNE_KEY));
 const taskNames = {
   completion: "Text completion",
   chatbot: "Chatbot",
@@ -66,11 +97,6 @@ const languageNames = {
   en: "English",
   mixed: "Bangla + English",
 };
-const routeFor = (name: string) =>
-  `#/${name.toLowerCase().replaceAll(" ", "-")}`;
-const pageFromHash = () =>
-  nav.find((item) => routeFor(item.name) === window.location.hash)?.name ??
-  "Overview";
 export default function App() {
   const [project, setProject] = useState<Project | null>(null);
   const [savedJson, setSavedJson] = useState("null");
@@ -82,6 +108,11 @@ export default function App() {
   const [error, setError] = useState("");
   const [page, setPage] = useState(pageFromHash);
   const [section, setSection] = useState(0);
+  const [collapsed, setCollapsed] = useState<Partial<Record<GroupId, boolean>>>({});
+  useEffect(() => {
+    if (isFinetunePage(page)) window.localStorage.setItem(LAST_FINETUNE_KEY, page);
+    setCollapsed((current) => ({ ...current, [groupOf(page)]: false }));
+  }, [page]);
   const [menu, setMenu] = useState(false);
   const [pending, setPending] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -424,20 +455,43 @@ export default function App() {
           </div>
           <ChevronDown size={14} />
         </div>
-        <div className="nav-label">BUILD YOUR MODEL</div>
         <nav aria-label="Main navigation">
-          {nav.map(({ name, icon: Icon }) => (
-            <button
-              key={name}
-              className={`nav-item ${page === name ? "active" : ""}`}
-              aria-current={page === name ? "page" : undefined}
-              onClick={() => navigate(name)}
-            >
-              <Icon size={18} />
-              <span>{name}</span>
-              {page === name && <span className="active-dot" />}
-            </button>
-          ))}
+          {NAV_GROUPS.map((group) => {
+            const open = group.id === "workspace" || !collapsed[group.id];
+            return (
+              <div key={group.id} className="nav-group">
+                {group.id === "workspace" ? (
+                  <div className="nav-label">{group.title.toUpperCase()}</div>
+                ) : (
+                  <button
+                    type="button"
+                    className="nav-label nav-group-toggle"
+                    aria-expanded={open}
+                    onClick={() => setCollapsed({ ...collapsed, [group.id]: open })}
+                  >
+                    {group.title.toUpperCase()}
+                    {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  </button>
+                )}
+                {open &&
+                  group.items.map(({ page: name, label }) => {
+                    const Icon = icons[name] ?? Circle;
+                    return (
+                      <button
+                        key={name}
+                        className={`nav-item ${page === name ? "active" : ""}`}
+                        aria-current={page === name ? "page" : undefined}
+                        onClick={() => navigate(name)}
+                      >
+                        <Icon size={18} />
+                        <span>{label}</span>
+                        {page === name && <span className="active-dot" />}
+                      </button>
+                    );
+                  })}
+              </div>
+            );
+          })}
         </nav>
         <div className="sidebar-bottom">
           <div className="local-note">
@@ -462,9 +516,9 @@ export default function App() {
             >
               <Menu size={20} />
             </button>
-            <span className="breadcrumb-home">Workspace</span>
+            <span className="breadcrumb-home">{groupTitle(page)}</span>
             <ChevronRight size={14} />
-            <strong>{page}</strong>
+            <strong>{findItem(page)?.label ?? page}</strong>
           </div>
           <div className="topbar-right">
             <span className="local-badge">
@@ -590,36 +644,20 @@ export default function App() {
             <>
               <div className="page-heading">
                 <div>
-                  <div className="eyebrow">YOUR MODEL. FROM THE GROUND UP.</div>
+                  <div className="eyebrow">{groupOf(page) === "workspace" ? "YOUR MODEL. FROM THE GROUND UP." : groupTitle(page).toUpperCase()}</div>
                   <h1>
                     {page === "Overview"
                       ? "A small model. A big beginning."
                       : page === "Project Setup"
                         ? "Let’s lay the groundwork."
-                        : page}
+                        : findItem(page)?.label ?? page}
                   </h1>
                   <p>
                     {page === "Overview"
                       ? "Turn your first idea into a clear, reproducible training plan."
                       : page === "Project Setup"
                         ? "Define what you’re building, what you have, and what success looks like."
-                        : page === "Environment"
-                          ? "Verify your Python environment and inspect the resources on your backend host."
-                          : page === "Datasets"
-                            ? "Build a clean, reproducible text dataset, one small sample at a time."
-                            : page === "Tokenizer"
-                              ? "Train a vocabulary on reviewed text, inspect tokens and prepare training sequences."
-                              : page === "Model Config"
-                                ? "Configure a tiny model using your saved tokenizer and training sequences."
-                                : page === "Pre-training"
-                                  ? "Run bounded smoke checks or train every selected block in an epoch-based pilot."
-                                  : page === "Evaluation"
-                                    ? "Compare saved checkpoints on fixed prompts and clearly scoped evaluation data."
-                                    : page === "Fine-tuning"
-                                      ? "Compare pretrained bases on your manual and review their answers before training."
-                                    : page === "Playground"
-                                      ? "Generate text completions with your saved model and frozen tokenizer."
-                              : "One step at a time. This part of your model journey is coming next."}
+                        : headings[page] ?? "One step at a time. This part of your model journey is coming next."}
                   </p>
                 </div>
                 {page === "Overview" && p && (
@@ -1553,12 +1591,13 @@ export default function App() {
                 <ModelConfig project={p} onSetup={() => navigate("Project Setup")} onTokenizer={() => navigate("Tokenizer")} onTraining={() => navigate("Pre-training")} onDirtyChange={setModelDirty}/>
               ) : page === "Pre-training" ? (
                 <PreTraining project={p} onSetup={() => navigate("Project Setup")} onConfig={() => navigate("Model Config")}/>
-              ) : page === "Evaluation" ? (
-                <Evaluation project={p} onSetup={() => navigate("Project Setup")} onTraining={() => navigate("Pre-training")} onDirtyChange={setInferenceDirty}/>
-              ) : page === "Fine-tuning" ? (
-                <FineTuning/>
-              ) : page === "Playground" ? (
-                <Playground project={p} onSetup={() => navigate("Project Setup")} onTraining={() => navigate("Pre-training")}/>
+              ) : page === "Test model" ? (
+                <TestModel project={p} onSetup={() => navigate("Project Setup")} onTraining={() => navigate("Pre-training")} onDirtyChange={setInferenceDirty}/>
+              ) : isFinetunePage(page) ? (
+                <FineTuning
+                  phase={findItem(page)!.phase!}
+                  onPhase={(id) => navigate(FINETUNE_PAGES.find((i) => i.phase === id)!.page)}
+                />
               ) : (
                 <section className="empty-card planned-page">
                   <span className="planned-icon">

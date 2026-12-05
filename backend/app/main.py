@@ -29,6 +29,8 @@ from .base_models.bakeoff_router import router as bakeoff_router
 from .base_models.jobs import ImportWorker
 from .base_models.jobs_router import router as base_model_jobs_router
 from .sft.router import router as sft_router
+from .sft.finetune_router import router as finetune_router
+from .sft.evaluation_router import router as evaluation_router
 
 # Pool messages may include connection details; return actionable generic errors instead.
 logging.getLogger("psycopg.pool").setLevel(logging.CRITICAL)
@@ -74,6 +76,8 @@ def create_app(url: str | None = None, *, enable_worker: bool = True) -> FastAPI
     app.include_router(bakeoff_router)
     app.include_router(base_model_jobs_router)
     app.include_router(sft_router)
+    app.include_router(finetune_router)
+    app.include_router(evaluation_router)
 
     @app.exception_handler(RequestValidationError)
     def invalid_request(_request, exc):

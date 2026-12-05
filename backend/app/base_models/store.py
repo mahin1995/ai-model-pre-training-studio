@@ -161,6 +161,8 @@ def verified_model(conn, root: Path, model_id, require_license=True):
 def delete(conn, root: Path, model_id):
     with conn.transaction():
         row = find(conn, model_id, lock=True)
+        if conn.execute('SELECT 1 FROM finetune_runs WHERE base_model_id=%s LIMIT 1', (model_id,)).fetchone():
+            raise DatasetError('Fine-tuning runs use this base model. Delete those runs first.')
         conn.execute('DELETE FROM base_models WHERE id=%s', (model_id,))
     shutil.rmtree(storage_path(root, row['storage_key']), ignore_errors=True)
 

@@ -30,7 +30,23 @@ def repetition(text: str) -> float:
     return 1 - len(set(grams)) / len(grams) if grams else 0.0
 
 
+CITATION = re.compile(r'\(clause:[^()]*\)\s*$')
+WORD = re.compile(r'[\wঀ-৿]+')
+
+
+def reference_recall(reference: str, output: str) -> float:
+    """Share of the reference answer's words (citation removed) that appear in the output."""
+    words = WORD.findall(CITATION.sub('', normalize(reference)))
+    present = set(WORD.findall(normalize(output)))
+    return sum(w in present for w in words) / len(words) if words else 1.0
+
+
+def cites(text: str, clause: str) -> bool:
+    return bool(re.search(rf'(?<![\d.]){re.escape(normalize(clause))}(?![\d])', text))
+
+
 def score(item: dict, result: dict, insufficient_reply: str) -> dict:
+    """Prompt-set items carry fact patterns; final-test items carry a reviewed reference answer instead."""
     output = result['output']
     text = normalize(output)
     abstained = bool(ABSTAIN.search(text))
@@ -39,11 +55,14 @@ def score(item: dict, result: dict, insufficient_reply: str) -> dict:
               'exactAbstain': exact, 'banglaRatio': round(bangla_ratio(output), 3),
               'repetition': round(repetition(output), 3), 'hitLimit': result['hitLimit'],
               'outputTokens': result['outputTokens'], 'seconds': result['seconds']}
-    if item['kind'] == 'answered':
+    if item['kind'] == 'answered' and item.get('facts') is None:
+        recall = reference_recall(item['reference'], output)
+        scores.update(factRecall=round(recall, 3), allFacts=recall >= 0.8, falseAbstain=abstained,
+                      cited=all(cites(text, c) for c in item['clauses']) if item['clauses'] else False)
+    elif item['kind'] == 'answered':
         matched = [bool(re.search(pattern, text)) for pattern in item['facts']]
-        clause = re.escape(item['clause'])
         scores.update(factRecall=sum(matched) / len(matched), allFacts=all(matched), falseAbstain=abstained,
-                      cited=bool(re.search(rf'(?<![\d.]){clause}(?![\d])', text)))
+                      cited=cites(text, item['clause']))
     else:
         scores.update(correctAbstain=abstained)
     return scores

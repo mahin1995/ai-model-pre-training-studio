@@ -2730,3 +2730,41 @@ h1 {
 .sft-tokens { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 8px; font-family: ui-monospace, monospace; font-size: 0.78rem; max-height: 320px; overflow: auto; }
 .sft-tokens span { white-space: pre; padding: 1px 2px; border-radius: 3px; background: #eef0ea; color: #7a8075; }
 .sft-tokens span.supervised { background: #d6e8c8; color: #1f3a17; font-weight: 600; }
+.basejob.selected { box-shadow: 0 0 0 2px #42683a33; }
+.basejob.completed { border-color: #42683a; }
+.release-report { white-space: pre-wrap; font-size: 0.82rem; max-height: 420px; overflow: auto; background: #f4f6f1; border-radius: 8px; padding: 10px 12px; margin: 0; }
+.sft-answer { white-space: pre-wrap; margin: 0; }
+.basejob .training-actions a.secondary { display: inline-flex; align-items: center; text-decoration: none; }
+.hf-browse, .hf-suggestions { margin: 8px 0; }
+.hf-browse summary, .hf-suggestions summary { cursor: pointer; }
+.hf-suggestions ul { margin: 6px 0; padding-left: 18px; font-size: 0.85rem; }
+.import-panel { border-top: 1px solid var(--border, #d5dece); margin-top: 16px; padding-top: 14px; display: grid; gap: 10px; }
+.import-panel-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.import-panel-head button { display: inline-flex; align-items: center; gap: 6px; }
+.job-history-toggle { justify-self: start; }
+.empty-hint { padding: 12px 14px; border: 1px dashed var(--border, #d5dece); border-radius: 10px; }
+button.finetune-phase { text-align: left; font: inherit; color: inherit; cursor: pointer; }
+button.finetune-phase:hover:not(:disabled):not(.current) { border-color: #9fb09a; background: #f4f7f1; }
+button.finetune-phase:disabled { cursor: default; opacity: 1; }
+.finetune-phase.current { background: #24352f; color: #fff; }
+.finetune-phase.current small { color: #d7e2d2; }
+.finetune-phase.busy small { color: #2f6a1f; font-weight: 600; }
+.finetune-phase.current.busy small { color: #c8f0b4; }
+.finetune-footer { display: grid; gap: 10px; justify-items: start; }
+
+/* Grouped sidebar: shared workspace pages, then pre-training, then fine-tuning. */
+.nav-group { margin-bottom: 14px; }
+.nav-group .nav-item { padding: 9px 13px; margin: 2px 0; }
+.nav-group-toggle {
+  display: flex; align-items: center; justify-content: space-between; width: calc(100% - 24px);
+  background: none; padding: 4px 0; cursor: pointer; text-align: left;
+}
+.nav-group-toggle:hover { color: #fff; }
+.test-model-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0 0 16px; }
+
+/* Prompt-set upload on the zero-shot page. */
+.prompt-set-tools { margin: 8px 0 14px; }
+.prompt-set-tools .file-button { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; padding: 8px 14px; border-radius: 6px; }
+.prompt-set-tools .file-button.disabled { opacity: 0.6; cursor: progress; }
+.prompt-set-tools a.text-button { display: inline-flex; align-items: center; gap: 6px; }
+.prompt-set-tools details ul { margin: 6px 0; padding-left: 18px; }

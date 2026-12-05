@@ -2,24 +2,37 @@ import { useState } from "react";
 import type { BaseModelJob } from "../types/baseModelJobs";
 import { cancelJob, describeProgress, isActive, progressFraction, retryJob } from "../services/baseModelJobs";
 
-const title = (job: BaseModelJob) => (job.kind === "import"
-  ? `Import ${job.request.repoId} @ ${job.request.revision.slice(0, 12)}`
-  : `Bake-off · ${job.request.promptSet} · ${job.request.modelIds.length} model(s)${job.request.runId ? ` · added to ${job.request.runId}` : ""}`);
+function title(job: BaseModelJob) {
+  if (job.kind === "import") return `Import ${job.request.repoId} @ ${job.request.revision.slice(0, 12)}`;
+  if (job.kind === "ask") return `Ask · ${job.request.question.slice(0, 60)}`;
+  if (job.kind === "release") return "Build release package";
+  if (job.kind === "release-verify") return "Check release package";
+  if (job.request.finalTestId) return `Final test · ${job.request.promptSet}`;
+  const count = job.request.modelIds.length + (job.request.adapterIds?.length ?? 0);
+  return `Bake-off · ${job.request.promptSet} · ${count} candidate(s)${job.request.runId ? ` · added to ${job.request.runId}` : ""}`;
+}
 
 function outcome(job: BaseModelJob) {
   if (job.status === "cancelled") return job.kind === "import" ? "Cancelled. The partial download was removed." : "Cancelled.";
   if (job.status === "failed") return job.error ?? "Failed.";
   if (job.kind === "import") return "Imported. Confirm its license below before using it.";
+  if (job.kind === "ask") return job.result ? `Answered by ${job.result.model}.` : "Done.";
+  if (job.kind === "release") return "Package built.";
+  if (job.kind === "release-verify") return "Check finished; see the release below.";
   const failed = job.result?.models.filter((m) => m.error) ?? [];
   return `Run ${job.result?.runId} is ready below${failed.length ? `; ${failed.map((m) => m.repoId).join(", ")} failed` : ""}.`;
 }
 
 /** Live list of import or bake-off jobs with progress, Cancel and Retry. */
-export function JobList({ jobs, onChanged, recent = 3 }: { jobs: BaseModelJob[]; onChanged: () => void; recent?: number }) {
+export function JobList({ jobs, onChanged, recent = 10, label = "history" }: { jobs: BaseModelJob[]; onChanged: () => void; recent?: number; label?: string }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const shown = [...jobs.filter(isActive), ...jobs.filter((j) => !isActive(j)).slice(0, recent)];
-  if (!shown.length) return null;
+  const [open, setOpen] = useState(false);
+  const active = jobs.filter(isActive);
+  const finished = jobs.filter((j) => !isActive(j));
+  const failed = finished.filter((j) => j.status === "failed").length;
+  const shown = [...active, ...(open ? finished.slice(0, recent) : [])];
+  if (!active.length && !finished.length) return null;
   async function act(job: BaseModelJob, action: "cancel" | "retry") {
     if (action === "cancel" && job.kind === "import" && job.status === "running"
       && !window.confirm("Cancel this import? The partial download is deleted. (If the connection drops instead, the import fails and Retry resumes it.)")) return;
@@ -44,5 +57,7 @@ export function JobList({ jobs, onChanged, recent = 3 }: { jobs: BaseModelJob[];
         </div>
       </div>;
     })}
+    {finished.length > 0 && <button type="button" className="text-button job-history-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {open ? `Hide ${label}` : `Show ${label} (${finished.length}${failed ? ` · ${failed} failed` : ""})`}</button>}
   </div>;
 }

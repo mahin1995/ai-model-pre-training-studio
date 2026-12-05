@@ -91,44 +91,92 @@ def generate(python: Path, request_path: Path, report, total: int, outputs: Path
     return process.returncode, output
 
 
-def run_bakeoff(conn, root: Path, prompt_file: str, model_ids: list[str], max_new_tokens: int, python: Path,
-                report=lambda *a, **k: None, run_id: str | None = None, generator=generate) -> dict:
-    """Generate and score answers for each model. Returns {runId, models: [...]}.
+REGRESSION_FILE = Path(__file__).with_name('general_bangla_v1.txt')
 
-    With run_id, models are added to an earlier run (same prompt set and limit);
-    models already in it are skipped. report(stage, **progress) may raise Cancelled.
-    """
-    source = prompt_set_path(root, prompt_file)
-    prompt_bytes = source.read_bytes()
-    prompt_set = json.loads(prompt_bytes)
-    prompt_hash = hashlib.sha256(prompt_bytes).hexdigest()
-    items = {item['id']: item for item in prompt_set['items']}
-    rows = []
+
+def regression_passages() -> tuple[list[str], str]:
+    data = REGRESSION_FILE.read_bytes()
+    passages = [p.strip() for p in data.decode('utf-8').split('\n\n') if p.strip()]
+    return passages, hashlib.sha256(data).hexdigest()
+
+
+def adapter_key(repo_id: str, run_id, step: int) -> str:
+    """Report key for a fine-tuned candidate, e.g. Qwen/Qwen3-1.7B+lora-1a2b3c4d-s24."""
+    return f'{repo_id}+lora-{str(run_id)[:8]}-s{step}'
+
+
+def resolve_candidates(conn, root: Path, model_ids, adapter_ids, verify=False) -> list[dict]:
+    """Base models and fine-tuned checkpoints to compare. With verify, adapter files are re-hashed."""
+    from ..sft import finetune  # Imported here to avoid an import cycle.
+    found = []
     for model_id in model_ids:
         row = store.find(conn, model_id)
         if row['license_status'] != 'confirmed':
             raise DatasetError(f"Confirm the license of {row['repo_id']} before using it.")
-        rows.append(row)
-    if not rows:
-        raise DatasetError('Choose at least one base model.')
+        found.append({'key': row['repo_id'], 'base': row, 'adapter': None})
+    for checkpoint_id in adapter_ids:
+        checkpoint = conn.execute(
+            'SELECT c.*, r.name AS run_name, r.base_model_id FROM finetune_checkpoints c '
+            'JOIN finetune_runs r ON r.id = c.run_id WHERE c.id=%s', (checkpoint_id,)).fetchone()
+        if not checkpoint:
+            raise DatasetError('Fine-tuned checkpoint not found (it may have been pruned or deleted).')
+        row = store.find(conn, checkpoint['base_model_id'])
+        if row['license_status'] != 'confirmed':
+            raise DatasetError(f"Confirm the license of {row['repo_id']} before using it.")
+        adapter = {'runId': str(checkpoint['run_id']), 'runName': checkpoint['run_name'], 'step': checkpoint['step'],
+                   'checkpointId': str(checkpoint['id']), 'validationLoss': checkpoint['validation_loss'],
+                   'adapterSha256': checkpoint['manifest']['files']['adapter_model.safetensors']['sha256']}
+        if verify:
+            adapter['folder'] = str(finetune.verify_checkpoint(root, checkpoint))
+        found.append({'key': adapter_key(row['repo_id'], checkpoint['run_id'], checkpoint['step']), 'base': row,
+                      'adapter': adapter})
+    if not found:
+        raise DatasetError('Choose at least one base model or fine-tuned checkpoint.')
+    if len({c['key'] for c in found}) != len(found):
+        raise DatasetError('Each candidate can be chosen once.')
+    return found
 
-    existing = run_id is not None
+
+def run_bakeoff(conn, root: Path, prompt_file: str, model_ids: list[str], max_new_tokens: int, python: Path,
+                report=lambda *a, **k: None, run_id: str | None = None, generator=generate, adapter_ids=(),
+                prompt_path: Path | None = None, create_run: bool = False, extra: dict | None = None) -> dict:
+    """Generate and score answers for each candidate. Returns {runId, models: [...]}.
+
+    Candidates are base models and fine-tuned checkpoints (base + LoRA adapter), all with
+    the same prompts and greedy decoding. With run_id, candidates are added to an earlier
+    run (same prompt set and limit) and ones already in it are skipped; with create_run,
+    run_id may also name a run that does not exist yet (the final test fixes its id up
+    front). report(stage, **progress) may raise Cancelled.
+    """
+    source = prompt_path or prompt_set_path(root, prompt_file)
+    prompt_bytes = source.read_bytes()
+    prompt_set = json.loads(prompt_bytes)
+    prompt_hash = hashlib.sha256(prompt_bytes).hexdigest()
+    items = {item['id']: item for item in prompt_set['items']}
+    candidates = resolve_candidates(conn, root, model_ids, adapter_ids)
+    passages, regression_hash = regression_passages()
+
+    requested = run_id is not None
     run_id = run_id or new_run_id(root)
     if not RUN.fullmatch(run_id):
         raise DatasetError('Bake-off run not found.')
     run = runs_folder(root) / run_id
+    existing = (run / 'report.json').is_file()
+    if requested and not existing and not create_run:
+        raise DatasetError('Bake-off run not found.')
     entry_report = {'promptSet': {'path': f'prompt-sets/{source.name}', 'sha256': prompt_hash, 'name': prompt_set['name'],
                                   'version': prompt_set['version'], 'items': len(items)},
-                    'maxNewTokens': max_new_tokens, 'models': []}
+                    'maxNewTokens': max_new_tokens, 'models': [],
+                    'regression': {'file': REGRESSION_FILE.name, 'sha256': regression_hash, 'passages': len(passages)},
+                    **(extra or {})}
     if existing:
-        if not (run / 'report.json').is_file():
-            raise DatasetError('Bake-off run not found.')
         earlier = json.loads((run / 'report.json').read_text(encoding='utf-8'))
         if earlier['promptSet']['sha256'] != prompt_hash or earlier['maxNewTokens'] != max_new_tokens:
             raise DatasetError('That run used a different prompt set or token limit. Start a new run.')
-        entry_report['models'] = [m for m in earlier['models'] if 'error' not in m]
+        entry_report = {**earlier, 'models': [m for m in earlier['models'] if 'error' not in m]}
     else:
-        run.mkdir(parents=True, exist_ok=False)
+        shutil.rmtree(run, ignore_errors=True)  # A folder without a report is an unfinished first attempt.
+        run.mkdir(parents=True)
         shutil.copyfile(source, run / 'prompt-set.json')  # The review screen reads this copy.
 
     def save():
@@ -138,21 +186,27 @@ def run_bakeoff(conn, root: Path, prompt_file: str, model_ids: list[str], max_ne
         os.replace(temporary, run / 'report.json')
 
     done = {m['repoId'] for m in entry_report['models']}
-    pending = [r for r in rows if r['repo_id'] not in done]
+    pending = [c for c in candidates if c['key'] not in done]
     results = []
     try:
-        for index, row in enumerate(pending):
-            name = row['repo_id'].split('/')[-1]
-            common = {'runId': run_id, 'model': row['repo_id'], 'modelIndex': index + 1, 'models': len(pending)}
+        for index, candidate in enumerate(pending):
+            row, key = candidate['base'], candidate['key']
+            common = {'runId': run_id, 'model': key, 'modelIndex': index + 1, 'models': len(pending)}
             report('verifying', **common)
             directory, _ = store.verified_model(conn, root, row['id'])
-            folder = run / name
+            adapter = None
+            if candidate['adapter']:
+                adapter = resolve_candidates(conn, root, [], [candidate['adapter']['checkpointId']], verify=True)[0]['adapter']
+            folder = run / key.split('/')[-1]
             shutil.rmtree(folder, ignore_errors=True)
             folder.mkdir()
             request = {'runDirectory': str(folder), 'modelDirectory': str(directory), 'maxNewTokens': max_new_tokens,
                        'items': [{'id': i['id'], 'messages': i['messages']} for i in items.values()],
                        'banglaSamples': [i['question'] for i in items.values()] + [prompt_set['insufficientReply']],
-                       'englishSamples': sorted({i['messages'][1]['content'] for i in items.values()})}
+                       'englishSamples': sorted({i['messages'][1]['content'] for i in items.values()}),
+                       'regressionPassages': passages}
+            if adapter:
+                request['adapterDirectory'] = adapter.pop('folder')
             (folder / 'request.json').write_text(json.dumps(request, ensure_ascii=False), encoding='utf-8')
             try:
                 code, output = generator(python, folder / 'request.json',
@@ -160,19 +214,21 @@ def run_bakeoff(conn, root: Path, prompt_file: str, model_ids: list[str], max_ne
             except BaseException:
                 shutil.rmtree(folder, ignore_errors=True)
                 raise
+            identity = {'repoId': key, 'revision': row['revision'], 'id': str(row['id'])}
+            if adapter:
+                identity.update(baseRepoId=row['repo_id'], adapter=adapter)
             if code:
                 tail = (output.strip().splitlines() or ['no output'])[-1][:500]
-                entry = {'repoId': row['repo_id'], 'revision': row['revision'], 'error': tail}
+                entry = {**identity, 'error': tail}
             else:
                 report('scoring', **common)
                 outputs = [json.loads(line) for line in (folder / 'outputs.jsonl').read_text(encoding='utf-8').splitlines()]
                 scores = [scoring.score(items[r['id']], r, prompt_set['insufficientReply']) for r in outputs]
                 (folder / 'scores.json').write_text(json.dumps(scores, ensure_ascii=False, indent=1), encoding='utf-8')
                 summary = json.loads((folder / 'summary.json').read_text(encoding='utf-8'))
-                entry = {'repoId': row['repo_id'], 'revision': row['revision'], 'id': str(row['id']),
-                         'chatTemplateSha256': row['manifest']['chatTemplateSha256'], 'runtime': summary,
+                entry = {**identity, 'chatTemplateSha256': row['manifest']['chatTemplateSha256'], 'runtime': summary,
                          'metrics': scoring.aggregate(scores)}
-            entry_report['models'] = [m for m in entry_report['models'] if m['repoId'] != row['repo_id']] + [entry]
+            entry_report['models'] = [m for m in entry_report['models'] if m['repoId'] != key] + [entry]
             results.append(entry)
             save()
     except BaseException:
@@ -184,7 +240,7 @@ def run_bakeoff(conn, root: Path, prompt_file: str, model_ids: list[str], max_ne
     elif not (run / 'report.json').exists():
         save()
     return {'runId': run_id, 'models': [{k: m.get(k) for k in ('repoId', 'revision', 'error', 'metrics')} for m in results],
-            'skipped': sorted(r['repo_id'] for r in rows if r['repo_id'] in done)}
+            'skipped': sorted(c['key'] for c in candidates if c['key'] in done)}
 
 
 def write_review_sheet(run: Path, items: dict, report: dict):

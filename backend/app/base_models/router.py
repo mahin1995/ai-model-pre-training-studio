@@ -68,4 +68,7 @@ def verify_model(model_id: UUID, request: Request):
 def delete_model(model_id: UUID, request: Request):
     with request.app.state.pool.connection() as conn:
         lookup(conn, model_id)
-        store.delete(conn, request.app.state.data_root, model_id)
+        try:
+            store.delete(conn, request.app.state.data_root, model_id)
+        except DatasetError as exc:
+            raise HTTPException(409, str(exc)) from None
